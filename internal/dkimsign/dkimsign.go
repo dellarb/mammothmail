@@ -44,7 +44,7 @@ var ErrInvalidKey = errors.New("DKIM private key is not a usable RSA key")
 // keeps the signature deterministic and immune to headers added to the message
 // builder later. "From" must be present: dkim.Sign rejects a list without it.
 var signedHeaders = []string{
-	"From", "To", "Cc", "Subject", "Date", "Message-ID",
+	"From", "To", "Cc", "Reply-To", "Subject", "Date", "Message-ID",
 	"MIME-Version", "Content-Type", "Content-Transfer-Encoding",
 	"In-Reply-To", "References",
 }

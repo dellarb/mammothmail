@@ -97,6 +97,7 @@ func (s *Service) buildApprovalEmail(d model.Draft, atts []model.DraftAttachment
 	to := strings.Join(d.To, ", ")
 	cc := strings.Join(d.CC, ", ")
 	bcc := strings.Join(d.BCC, ", ")
+	replyTo := strings.Join(d.ReplyTo, ", ")
 	from := strings.TrimSpace(d.FromAddress)
 	if from == "" {
 		from = inbox.Address
@@ -131,6 +132,9 @@ func (s *Service) buildApprovalEmail(d model.Draft, atts []model.DraftAttachment
 	if bcc != "" {
 		text.WriteString("Bcc: " + bcc + "\r\n")
 	}
+	if replyTo != "" {
+		text.WriteString("Reply-To: " + replyTo + "\r\n")
+	}
 	text.WriteString("Subject: " + d.Subject + "\r\n\r\n")
 	writeApprovalBodies(&text, textBody, htmlBody)
 	if attLines.Len() > 0 {
@@ -156,6 +160,9 @@ func (s *Service) buildApprovalEmail(d model.Draft, atts []model.DraftAttachment
 	}
 	if bcc != "" {
 		h.WriteString("<strong>Bcc:</strong> " + html.EscapeString(bcc) + "<br>")
+	}
+	if replyTo != "" {
+		h.WriteString("<strong>Reply-To:</strong> " + html.EscapeString(replyTo) + "<br>")
 	}
 	h.WriteString("<strong>Subject:</strong> " + html.EscapeString(d.Subject) + "</p>")
 	writeApprovalBodiesHTML(&h, textBody, htmlBody)
@@ -231,7 +238,7 @@ func (s *Service) buildApprovalMessage(inbox model.Inbox, to []string, d model.D
 		attachments = append(attachments, transport.OutboundAttachment{Filename: filename, ContentType: contentType, Content: data})
 		parts = append(parts, mailparse.Attachment{Filename: filename, ContentType: contentType, Content: data})
 	}
-	raw, err := mailparse.BuildMessage(mailparse.Address{Name: inbox.DisplayName, Address: inbox.Address}, to, nil, nil, approvalEmailSubject(d.Subject), text, html, msgID, "", nil, time.Now().UTC(), parts)
+	raw, err := mailparse.BuildMessage(mailparse.Address{Name: inbox.DisplayName, Address: inbox.Address}, to, nil, nil, nil, approvalEmailSubject(d.Subject), text, html, msgID, "", nil, time.Now().UTC(), parts)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -23,7 +23,7 @@ type Config struct {
 }
 type SendRequest struct {
 	From                                      string
-	To, CC, BCC                               []string
+	To, CC, BCC, ReplyTo                      []string
 	Subject, Text, HTML, MessageID, InReplyTo string
 	References                                []string
 	Attachments                               []transport.OutboundAttachment
@@ -54,7 +54,7 @@ func (outboundTransport) Send(ctx context.Context, cfg map[string]any, m transpo
 	if m.FromName != "" {
 		from = (&mail.Address{Name: m.FromName, Address: m.FromAddress}).String()
 	}
-	res, err := Send(ctx, c, SendRequest{From: from, To: m.To, CC: m.CC, BCC: m.BCC, Subject: m.Subject, Text: m.Text, HTML: m.HTML, MessageID: m.MessageID, InReplyTo: m.InReplyTo, References: m.References, Attachments: m.Attachments})
+	res, err := Send(ctx, c, SendRequest{From: from, To: m.To, CC: m.CC, BCC: m.BCC, ReplyTo: m.ReplyTo, Subject: m.Subject, Text: m.Text, HTML: m.HTML, MessageID: m.MessageID, InReplyTo: m.InReplyTo, References: m.References, Attachments: m.Attachments})
 	if err != nil {
 		return transport.OutboundResult{}, err
 	}
@@ -105,6 +105,11 @@ func Send(ctx context.Context, c Config, m SendRequest) (SendResult, error) {
 	}
 	if m.MessageID != "" {
 		if err := add("h:Message-Id", m.MessageID); err != nil {
+			return SendResult{}, err
+		}
+	}
+	if len(m.ReplyTo) > 0 {
+		if err := add("h:Reply-To", strings.Join(m.ReplyTo, ", ")); err != nil {
 			return SendResult{}, err
 		}
 	}

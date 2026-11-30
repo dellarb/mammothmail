@@ -1727,11 +1727,14 @@ type SendInput struct {
 	// domain, which may differ from the inbox's. FromName optionally overrides
 	// the alias/inbox display name (used when resending a frozen draft). Neither
 	// is accepted from API JSON; handlers map their own fields onto them.
-	FromAddress        string           `json:"-"`
-	FromName           string           `json:"-"`
-	To                 []string         `json:"to,omitempty"`
-	CC                 []string         `json:"cc,omitempty"`
-	BCC                []string         `json:"bcc,omitempty"`
+	FromAddress string   `json:"-"`
+	FromName    string   `json:"-"`
+	To          []string `json:"to,omitempty"`
+	CC          []string `json:"cc,omitempty"`
+	BCC         []string `json:"bcc,omitempty"`
+	// ReplyTo is the optional per-message Reply-To list (distinct from
+	// ReplyToMessageID, which threads a reply).
+	ReplyTo            []string         `json:"reply_to,omitempty"`
 	Subject            string           `json:"subject"`
 	Text               string           `json:"text"`
 	HTML               string           `json:"html,omitempty"`
@@ -1912,6 +1915,10 @@ func (s *Service) sendWithLimit(ctx context.Context, accountID string, in SendIn
 	if err != nil {
 		return SendResult{}, err
 	}
+	replyTo, err := mailparse.CleanReplyTo(in.ReplyTo)
+	if err != nil {
+		return SendResult{}, err
+	}
 	subject := strings.TrimSpace(in.Subject)
 	if in.ReplyToMessageID != "" {
 		target, rerr := s.resolveSendSource(ctx, accountID, inbox.ID, in.ReplyToMessageID)
@@ -2027,7 +2034,7 @@ func (s *Service) sendWithLimit(ctx context.Context, accountID string, in SendIn
 	if size := attachmentsSize(attachments); size > s.Config.MaxMessageBytes {
 		return SendResult{}, fmt.Errorf("attachments exceed maximum message size")
 	}
-	raw, err := mailparse.BuildMessage(mailparse.Address{Name: from.Name, Address: from.Address}, to, cc, bcc, subject, in.Text, html, msgID, inReply, refs, now, attachmentParts(attachments))
+	raw, err := mailparse.BuildMessage(mailparse.Address{Name: from.Name, Address: from.Address}, to, cc, bcc, replyTo, subject, in.Text, html, msgID, inReply, refs, now, attachmentParts(attachments))
 	if err != nil {
 		return SendResult{}, err
 	}
@@ -2346,6 +2353,11 @@ func (s *Service) Deliver(ctx context.Context, accountID, msgID, claim string) e
 		}
 		outbound.RawMIME = raw
 	} else {
+		replyTo, rerr := storedReplyTo(rawPath)
+		if rerr != nil {
+			return s.failDetached(ctx, m, rerr, sending.Provider, claim)
+		}
+		outbound.ReplyTo = replyTo
 		atts, aerr := s.deliveryAttachments(m)
 		if aerr != nil {
 			return s.failDetached(ctx, m, aerr, sending.Provider, claim)

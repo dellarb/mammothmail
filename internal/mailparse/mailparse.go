@@ -36,6 +36,7 @@ type Parsed struct {
 	References              []string
 	From                    Address
 	To, CC, BCC             []string
+	ReplyTo                 []string
 	Subject, Text, HTML     string
 	Date                    time.Time
 	Attachments             []Attachment
@@ -105,6 +106,9 @@ func parseMessage(msg *mail.Message, limits Limits) (Parsed, error) {
 	p.To = parseAddressList(msg.Header, "To")
 	p.CC = parseAddressList(msg.Header, "Cc")
 	p.BCC = parseAddressList(msg.Header, "Bcc")
+	if msg.Header.Get("Reply-To") != "" {
+		p.ReplyTo = parseAddressList(msg.Header, "Reply-To")
+	}
 	if d, err := msg.Header.Date(); err == nil {
 		p.Date = d.UTC()
 	} else {
@@ -463,12 +467,51 @@ func validateHeaderField(name, value string) error {
 	return nil
 }
 
+// MaxReplyTo bounds the Reply-To list on one message. Real mail uses one
+// address; the cap only stops an unbounded header.
+const MaxReplyTo = 5
+
+// CleanReplyTo validates and normalizes a per-message Reply-To list. It is
+// stricter than recipient cleaning: every entry must parse as an address,
+// because a malformed value would be written verbatim into a header recipients
+// act on. Reply-To is not an authenticated identity, so no sender-ownership
+// check applies. The result is lowercased, de-duplicated and never nil.
+func CleanReplyTo(in []string) ([]string, error) {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, v := range in {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		if HasControlChars(v) {
+			return nil, fmt.Errorf("reply-to address contains control characters")
+		}
+		a, err := mail.ParseAddress(v)
+		if err != nil {
+			return nil, fmt.Errorf("invalid reply-to address %q", v)
+		}
+		addr := strings.ToLower(a.Address)
+		if !seen[addr] {
+			seen[addr] = true
+			out = append(out, addr)
+		}
+	}
+	if len(out) > MaxReplyTo {
+		return nil, fmt.Errorf("at most %d reply-to addresses are allowed", MaxReplyTo)
+	}
+	return out, nil
+}
+
 // BuildMessage renders a transmitted message ready to hand to a provider or an
 // SMTP envelope. Bcc recipients are deliberately NOT written into the MIME:
 // they travel only in the envelope, so recipients never see each other's
 // addresses. Use BuildDraftMessage for content stored as a draft instead.
-func BuildMessage(from Address, to, cc, bcc []string, subject, text, html, messageID, inReplyTo string, refs []string, date time.Time, attachments []Attachment) ([]byte, error) {
-	return buildMessage(from, to, cc, bcc, subject, text, html, messageID, inReplyTo, refs, date, attachments, false)
+//
+// replyTo, when non-empty, is written as the Reply-To header. It is not an
+// authenticated identity, so it needs no sending-domain ownership.
+func BuildMessage(from Address, to, cc, bcc, replyTo []string, subject, text, html, messageID, inReplyTo string, refs []string, date time.Time, attachments []Attachment) ([]byte, error) {
+	return buildMessage(from, to, cc, bcc, replyTo, subject, text, html, messageID, inReplyTo, refs, date, attachments, false)
 }
 
 // BuildDraftMessage renders a message for storage as a draft (for example a
@@ -476,11 +519,11 @@ func BuildMessage(from Address, to, cc, bcc []string, subject, text, html, messa
 // draft is a self-contained message a human or editor later sends from their own
 // client, where no Mammoth Mail envelope exists, so the Bcc recipients must travel
 // with the stored draft. Do NOT use this to transmit mail.
-func BuildDraftMessage(from Address, to, cc, bcc []string, subject, text, html, messageID, inReplyTo string, refs []string, date time.Time, attachments []Attachment) ([]byte, error) {
-	return buildMessage(from, to, cc, bcc, subject, text, html, messageID, inReplyTo, refs, date, attachments, true)
+func BuildDraftMessage(from Address, to, cc, bcc, replyTo []string, subject, text, html, messageID, inReplyTo string, refs []string, date time.Time, attachments []Attachment) ([]byte, error) {
+	return buildMessage(from, to, cc, bcc, replyTo, subject, text, html, messageID, inReplyTo, refs, date, attachments, true)
 }
 
-func buildMessage(from Address, to, cc, bcc []string, subject, text, html, messageID, inReplyTo string, refs []string, date time.Time, attachments []Attachment, includeBcc bool) ([]byte, error) {
+func buildMessage(from Address, to, cc, bcc, replyTo []string, subject, text, html, messageID, inReplyTo string, refs []string, date time.Time, attachments []Attachment, includeBcc bool) ([]byte, error) {
 	if err := validateHeaderField("from name", from.Name); err != nil {
 		return nil, err
 	}
@@ -499,6 +542,11 @@ func buildMessage(from Address, to, cc, bcc []string, subject, text, html, messa
 	}
 	for _, addr := range bcc {
 		if err := validateHeaderField("bcc address", addr); err != nil {
+			return nil, err
+		}
+	}
+	for _, addr := range replyTo {
+		if err := validateHeaderField("reply-to address", addr); err != nil {
 			return nil, err
 		}
 	}
@@ -524,6 +572,9 @@ func buildMessage(from Address, to, cc, bcc []string, subject, text, html, messa
 	// envelope, so its Bcc is written so the draft remains sendable as reviewed.
 	if includeBcc && len(bcc) > 0 {
 		fmt.Fprintf(w, "Bcc: %s\r\n", strings.Join(bcc, ", "))
+	}
+	if len(replyTo) > 0 {
+		fmt.Fprintf(w, "Reply-To: %s\r\n", strings.Join(replyTo, ", "))
 	}
 	fmt.Fprintf(w, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", subject))
 	fmt.Fprintf(w, "Date: %s\r\n", date.Format(time.RFC1123Z))

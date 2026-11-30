@@ -22,7 +22,7 @@ func TestAttachmentBase64LinesAndRoundTrip(t *testing.T) {
 		}
 		for _, size := range []int{0, 1, 57, 58, 10240} {
 			content := bytes.Repeat([]byte{0xff}, size)
-			raw, err := build(mailparse.Address{Address: "a@example.test"}, []string{"b@example.test"}, nil, nil, "attachment", "body", "", "<lines@example.test>", "", nil, time.Now(), []mailparse.Attachment{{Filename: "test.bin", ContentType: "application/octet-stream", Content: content}})
+			raw, err := build(mailparse.Address{Address: "a@example.test"}, []string{"b@example.test"}, nil, nil, nil, "attachment", "body", "", "<lines@example.test>", "", nil, time.Now(), []mailparse.Attachment{{Filename: "test.bin", ContentType: "application/octet-stream", Content: content}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -110,7 +110,7 @@ func TestParseRecordsAttachmentPartPath(t *testing.T) {
 }
 
 func TestBuildMessageAttachmentRoundTrip(t *testing.T) {
-	raw, err := mailparse.BuildMessage(mailparse.Address{Name: "Hermes", Address: "hermes@example.com"}, []string{"friend@example.net"}, []string{"cc@example.net"}, []string{"bcc@example.net"}, "Report", "See attached", "", "<m1@example.com>", "", nil, time.Now(), []mailparse.Attachment{{Filename: "report.txt", ContentType: "text/plain", Content: []byte("hello attachment")}})
+	raw, err := mailparse.BuildMessage(mailparse.Address{Name: "Hermes", Address: "hermes@example.com"}, []string{"friend@example.net"}, []string{"cc@example.net"}, []string{"bcc@example.net"}, nil, "Report", "See attached", "", "<m1@example.com>", "", nil, time.Now(), []mailparse.Attachment{{Filename: "report.txt", ContentType: "text/plain", Content: []byte("hello attachment")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestBuildMessageAttachmentRoundTrip(t *testing.T) {
 }
 
 func TestBuildMessageHTMLAttachmentRoundTrip(t *testing.T) {
-	raw, err := mailparse.BuildMessage(mailparse.Address{Address: "hermes@example.com"}, []string{"friend@example.net"}, nil, nil, "Report", "text body", "<p>html body</p>", "<m2@example.com>", "", nil, time.Now(), []mailparse.Attachment{{Filename: "report.txt", ContentType: "text/plain", Content: []byte("hello attachment")}})
+	raw, err := mailparse.BuildMessage(mailparse.Address{Address: "hermes@example.com"}, []string{"friend@example.net"}, nil, nil, nil, "Report", "text body", "<p>html body</p>", "<m2@example.com>", "", nil, time.Now(), []mailparse.Attachment{{Filename: "report.txt", ContentType: "text/plain", Content: []byte("hello attachment")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestHTMLIsPreserved(t *testing.T) {
 // BCC recipients must never appear in the generated MIME; they are carried only
 // in the provider/SMTP envelope.
 func TestBuildMessageOmitsBccHeader(t *testing.T) {
-	raw, err := mailparse.BuildMessage(mailparse.Address{Address: "hermes@example.com"}, []string{"friend@example.net"}, nil, []string{"secret@example.net"}, "Subject", "body", "", "<m@example.com>", "", nil, time.Now(), nil)
+	raw, err := mailparse.BuildMessage(mailparse.Address{Address: "hermes@example.com"}, []string{"friend@example.net"}, nil, []string{"secret@example.net"}, nil, "Subject", "body", "", "<m@example.com>", "", nil, time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestBuildMessageRejectsHeaderInjection(t *testing.T) {
 			if msgID == "" {
 				msgID = "<m@example.com>"
 			}
-			if _, err := mailparse.BuildMessage(tc.from, tc.to, tc.cc, nil, "Subject", "body", "", msgID, tc.inReplyTo, nil, time.Now(), nil); err == nil {
+			if _, err := mailparse.BuildMessage(tc.from, tc.to, tc.cc, nil, nil, "Subject", "body", "", msgID, tc.inReplyTo, nil, time.Now(), nil); err == nil {
 				t.Fatal("expected control-character error")
 			}
 		})
@@ -386,5 +386,40 @@ func TestParseUnknownCharsetFallsBackToRawHeader(t *testing.T) {
 	}
 	if !strings.Contains(p.Subject, "[GH-APPROVE:abcdefghijklmnop]") {
 		t.Fatalf("raw subject token lost: %q", p.Subject)
+	}
+}
+
+func TestBuildMessageReplyToRoundTrip(t *testing.T) {
+	raw, err := mailparse.BuildMessage(mailparse.Address{Address: "hermes@example.com"}, []string{"friend@example.net"}, nil, nil, []string{"a@elsewhere.org", "b@elsewhere.org"}, "Subject", "body", "", "<rt@example.com>", "", nil, time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "\r\nReply-To: a@elsewhere.org, b@elsewhere.org\r\n") {
+		t.Fatalf("missing Reply-To header:\n%s", raw)
+	}
+	parsed, err := mailparse.ParseBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parsed.ReplyTo) != 2 || parsed.ReplyTo[0] != "a@elsewhere.org" || parsed.ReplyTo[1] != "b@elsewhere.org" {
+		t.Fatalf("parsed Reply-To %v", parsed.ReplyTo)
+	}
+	if _, err := mailparse.BuildMessage(mailparse.Address{Address: "hermes@example.com"}, []string{"friend@example.net"}, nil, nil, []string{"a@x.test\r\nBcc: v@x.test"}, "Subject", "body", "", "<rt2@example.com>", "", nil, time.Now(), nil); err == nil {
+		t.Fatal("header injection through Reply-To accepted")
+	}
+}
+
+func TestCleanReplyTo(t *testing.T) {
+	got, err := mailparse.CleanReplyTo([]string{" Desk <Help@X.test> ", "help@x.test", "", "other@x.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "help@x.test,other@x.test" {
+		t.Fatalf("cleaned %v", got)
+	}
+	for _, bad := range [][]string{{"nope"}, {"a@x.test\nb"}, {"a@x.test", "b@x.test", "c@x.test", "d@x.test", "e@x.test", "f@x.test"}} {
+		if _, err := mailparse.CleanReplyTo(bad); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
 	}
 }

@@ -504,7 +504,7 @@ func (s *Service) buildHandoffMIME(ctx context.Context, inbox model.Inbox, d mod
 			}
 		}
 	}
-	raw, err := mailparse.BuildDraftMessage(mailparse.Address{Name: from.Name, Address: from.Address}, d.To, d.CC, d.BCC, d.Subject, d.Text, d.HTML, messageID, inReply, refs, time.Now().UTC(), parts)
+	raw, err := mailparse.BuildDraftMessage(mailparse.Address{Name: from.Name, Address: from.Address}, d.To, d.CC, d.BCC, d.ReplyTo, d.Subject, d.Text, d.HTML, messageID, inReply, refs, time.Now().UTC(), parts)
 	if err != nil {
 		return nil, err
 	}

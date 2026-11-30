@@ -129,12 +129,15 @@ func snapshot(t *testing.T, db *sql.DB) map[string][]string {
 	return out
 }
 
-// unapplyUnreadCountIndexes drops the 005 indexes and their marker so a reopen
-// replays that migration. Every lineage-replay test needs this alongside its own
-// marker deletes: CREATE INDEX has no IF NOT EXISTS form on this lineage, so a
-// replay that reached 005 with the indexes still present would fail.
-func unapplyUnreadCountIndexes(t *testing.T, db *sql.DB) {
+// unapplySchemaMigrations drops the objects migrations 005 and 006 create, and
+// their markers, so a reopen replays them. Every lineage-replay test needs this
+// alongside its own marker deletes: neither CREATE INDEX nor ADD COLUMN has an
+// IF NOT EXISTS form on this lineage, so a replay that reached them with the
+// objects still present would fail.
+func unapplySchemaMigrations(t *testing.T, db *sql.DB) {
 	t.Helper()
+	exec(t, db, `ALTER TABLE drafts DROP COLUMN reply_to_json`)
+	exec(t, db, `DELETE FROM schema_migrations WHERE version='006'`)
 	exec(t, db, `DROP INDEX IF EXISTS idx_inbox_remote_messages_unread`)
 	exec(t, db, `DROP INDEX IF EXISTS idx_messages_unread`)
 	exec(t, db, `DELETE FROM schema_migrations WHERE version='005'`)
@@ -255,7 +258,7 @@ func TestFreshBaselineAndRestart(t *testing.T) {
 	if err := dbschema.Validate(context.Background(), db); err != nil {
 		t.Fatal(err)
 	}
-	if scalar(t, db, `SELECT count(*) FROM schema_migrations`) != 5 || scalar(t, db, `PRAGMA user_version`) != 1 {
+	if scalar(t, db, `SELECT count(*) FROM schema_migrations`) != 6 || scalar(t, db, `PRAGMA user_version`) != 1 {
 		t.Fatal("fresh database did not get exactly the public baseline")
 	}
 	if scalar(t, db, `SELECT count(*) FROM sqlite_schema WHERE name IN ('api_keys','api_key_mailbox_roles','hermes_connections','external_aliases','one_accounts','system_settings','outbound_credentials','inbound_credentials','idx_inboxes_id_account')`) != 0 {

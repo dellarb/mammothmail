@@ -147,14 +147,14 @@ const inboxBody = `<div class="pagehead"><div class="inboxhead"><h1 class="inbox
 {{template "select-banner" .}}
 {{template "live-list-card" .}}</div></div>`
 
-const composeBody = `<div class="toolbar"><a href="{{.ComposeCancel}}">← Cancel</a></div><section class="card"><h1>{{.ComposeTitle}}</h1>{{if .ComposeError}}<div class="error">{{.ComposeError}}</div>{{end}}<form method="post" action="{{.ComposeAction}}" enctype="multipart/form-data"><input type="hidden" name="_csrf" value="{{.CSRF}}"><input type="hidden" name="_flash" value="{{.ComposeFlash}}"><input type="hidden" name="draft_id" value="{{.ComposeDraftID}}"><input type="hidden" name="draft_marker" value="{{.ComposeMarker}}"><input type="hidden" name="return_to" value="{{.ComposeCancel}}">{{if gt (len .ComposeFromOptions) 1}}<label>From</label><select name="sender">{{$from := .ComposeFrom}}{{range .ComposeFromOptions}}<option value="{{.Address}}"{{if eq .Address $from}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{else if .ComposeFromOptions}}<label>From</label><input value="{{(index .ComposeFromOptions 0).Label}}" disabled>{{end}}<label>To</label><input name="to" value="{{.ComposeTo}}" placeholder="someone@example.com" required><div class="row"><div><label>Cc</label><input name="cc" value="{{.ComposeCC}}"></div><div><label>Bcc</label><input name="bcc" value="{{.ComposeBCC}}"></div></div><label>Subject</label><input name="subject" value="{{.ComposeSubject}}"><label>Message</label><textarea name="text" rows="14">{{.ComposeText}}</textarea>{{if not .ComposePlaced}}<label>Attachments</label><div class="attach-drop" id="attach-drop"><p class="attach-hint">Drag &amp; drop files here, or</p><label class="btn secondary attach-browse" for="attachments">Choose files</label><input class="attach-input" type="file" id="attachments" name="attachments" multiple><ul class="attach-list" id="attach-list"></ul></div><div class="attach-overlay" id="attach-overlay" hidden aria-hidden="true"><div class="attach-overlay-inner">Drop files to attach</div></div>{{end}}{{if .ComposeNote}}<p class="muted">{{.ComposeNote}}</p>{{end}}<div class="dialog-actions"><a class="btn secondary" href="{{.ComposeCancel}}">Cancel</a><button type="submit" name="action" value="draft" class="secondary">Save draft</button>{{if not .ComposePlaced}}<button type="submit" name="action" value="send">Send</button>{{end}}</div></form></section>`
+const composeBody = `<div class="toolbar"><a href="{{.ComposeCancel}}">← Cancel</a></div><section class="card"><h1>{{.ComposeTitle}}</h1>{{if .ComposeError}}<div class="error">{{.ComposeError}}</div>{{end}}<form method="post" action="{{.ComposeAction}}" enctype="multipart/form-data"><input type="hidden" name="_csrf" value="{{.CSRF}}"><input type="hidden" name="_flash" value="{{.ComposeFlash}}"><input type="hidden" name="draft_id" value="{{.ComposeDraftID}}"><input type="hidden" name="draft_marker" value="{{.ComposeMarker}}"><input type="hidden" name="return_to" value="{{.ComposeCancel}}">{{if gt (len .ComposeFromOptions) 1}}<label>From</label><select name="sender">{{$from := .ComposeFrom}}{{range .ComposeFromOptions}}<option value="{{.Address}}"{{if eq .Address $from}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{else if .ComposeFromOptions}}<label>From</label><input value="{{(index .ComposeFromOptions 0).Label}}" disabled>{{end}}<label>To</label><input name="to" value="{{.ComposeTo}}" placeholder="someone@example.com" required><div class="row"><div><label>Cc</label><input name="cc" value="{{.ComposeCC}}"></div><div><label>Bcc</label><input name="bcc" value="{{.ComposeBCC}}"></div></div><label>Reply-To</label><input name="reply_to" value="{{.ComposeReplyTo}}" placeholder="Optional; replies go to the From address when empty"><label>Subject</label><input name="subject" value="{{.ComposeSubject}}"><label>Message</label><textarea name="text" rows="14">{{.ComposeText}}</textarea>{{if not .ComposePlaced}}<label>Attachments</label><div class="attach-drop" id="attach-drop"><p class="attach-hint">Drag &amp; drop files here, or</p><label class="btn secondary attach-browse" for="attachments">Choose files</label><input class="attach-input" type="file" id="attachments" name="attachments" multiple><ul class="attach-list" id="attach-list"></ul></div><div class="attach-overlay" id="attach-overlay" hidden aria-hidden="true"><div class="attach-overlay-inner">Drop files to attach</div></div>{{end}}{{if .ComposeNote}}<p class="muted">{{.ComposeNote}}</p>{{end}}<div class="dialog-actions"><a class="btn secondary" href="{{.ComposeCancel}}">Cancel</a><button type="submit" name="action" value="draft" class="secondary">Save draft</button>{{if not .ComposePlaced}}<button type="submit" name="action" value="send">Send</button>{{end}}</div></form></section>`
 
 const draftReviewBody = `<div class="toolbar"><a href="/ui/inboxes/{{.Inbox.ID}}/drafts">← Back to drafts</a></div>
 {{if .Notice}}<div class="ok notice" role="status" aria-live="polite">{{.Notice}}</div>{{end}}
 <section class="card review-card"><div class="review-head"><h1>Review draft</h1>
 {{if .ReviewDraft.SendRequest.ApproverEmail}}{{if eq .ReviewDraft.SendRequest.NotificationStatus "failed"}}<p><span class="pill danger">Notification failed</span> The approval email to {{.ReviewDraft.SendRequest.ApproverEmail}} could not be delivered.</p>{{else if eq .ReviewDraft.SendRequest.NotificationStatus "queued"}}<p><span class="pill amber">Notification queued</span> The approval email to {{.ReviewDraft.SendRequest.ApproverEmail}} has not been handed to the outbound path yet.</p>{{else}}<p><span class="pill amber">Awaiting approval</span> Requested from {{.ReviewDraft.SendRequest.ApproverEmail}}{{if .ReviewDraft.SendRequest.TokenExpiresAt}} · expires {{mailDate .ReviewDraft.SendRequest.TokenExpiresAt}}{{end}}</p>{{end}}{{else}}<p><span class="pill amber">Awaiting approval</span> Requested by {{.ReviewDraft.SendRequest.RequestedBy}} · {{mailDate .ReviewDraft.SendRequest.RequestedAt}}</p>{{end}}{{if .ReviewInvalidReply}}<p><span class="pill danger">Reply rejected</span> The last approval reply ({{.ReviewInvalidReply.Action}}) was not applied: {{.ReviewInvalidReply.Reason}} · {{mailDate .ReviewInvalidReply.CreatedAt}}. This request is still pending.</p>{{end}}</div>
 <p class="review-ask">{{if .ReviewDraft.SendRequest.RequestedBy}}<b>{{.ReviewDraft.SendRequest.RequestedBy}}</b> asks to send this email. {{end}}Approving releases it for sending exactly as shown below. The content is frozen while the request is pending.</p>
-<dl class="draftmeta"><dt>From</dt><dd>{{if .ReviewDraft.FromAddress}}{{.ReviewDraft.FromAddress}}{{else}}{{.Inbox.Address}}{{end}}</dd><dt>To</dt><dd>{{join .ReviewDraft.To ", "}}</dd>{{if .ReviewDraft.CC}}<dt>Cc</dt><dd>{{join .ReviewDraft.CC ", "}}</dd>{{end}}{{if .ReviewDraft.BCC}}<dt>Bcc</dt><dd>{{join .ReviewDraft.BCC ", "}}</dd>{{end}}<dt>Subject</dt><dd class="draftmeta-subject">{{if .ReviewDraft.Subject}}{{.ReviewDraft.Subject}}{{else}}(no subject){{end}}</dd><dt>Attachments</dt><dd>{{if .ComposeNote}}{{.ComposeNote}}{{else}}None{{end}}</dd></dl>
+<dl class="draftmeta"><dt>From</dt><dd>{{if .ReviewDraft.FromAddress}}{{.ReviewDraft.FromAddress}}{{else}}{{.Inbox.Address}}{{end}}</dd><dt>To</dt><dd>{{join .ReviewDraft.To ", "}}</dd>{{if .ReviewDraft.CC}}<dt>Cc</dt><dd>{{join .ReviewDraft.CC ", "}}</dd>{{end}}{{if .ReviewDraft.BCC}}<dt>Bcc</dt><dd>{{join .ReviewDraft.BCC ", "}}</dd>{{end}}{{if .ReviewDraft.ReplyTo}}<dt>Reply-To</dt><dd>{{join .ReviewDraft.ReplyTo ", "}}</dd>{{end}}<dt>Subject</dt><dd class="draftmeta-subject">{{if .ReviewDraft.Subject}}{{.ReviewDraft.Subject}}{{else}}(no subject){{end}}</dd><dt>Attachments</dt><dd>{{if .ComposeNote}}{{.ComposeNote}}{{else}}None{{end}}</dd></dl>
 <label class="draftbody-label">Text body</label>
 <pre class="draftbody">{{if .ReviewDraft.Text}}{{.ReviewDraft.Text}}{{else}}(empty){{end}}</pre>
 {{if .ReviewDraft.HTML}}<label class="draftbody-label">HTML alternative (source)</label>
@@ -190,7 +190,7 @@ type composeFlash struct {
 
 func composeFlashSize(f composeFlash) int {
 	n := len(f.Title) + len(f.Action) + len(f.Cancel) + len(f.Err) + len(f.Input.Subject) + len(f.Input.Text) + len(f.Input.HTML) + len(f.Input.FromAddress)
-	for _, group := range [][]string{f.Input.To, f.Input.CC, f.Input.BCC} {
+	for _, group := range [][]string{f.Input.To, f.Input.CC, f.Input.BCC, f.Input.ReplyTo} {
 		for _, addr := range group {
 			n += len(addr)
 		}
@@ -232,6 +232,7 @@ func (s *Server) renderComposeFlash(w http.ResponseWriter, r *http.Request, p mo
 		ComposeTo:      strings.Join(f.Input.To, ", "),
 		ComposeCC:      strings.Join(f.Input.CC, ", "),
 		ComposeBCC:     strings.Join(f.Input.BCC, ", "),
+		ComposeReplyTo: strings.Join(f.Input.ReplyTo, ", "),
 		ComposeSubject: f.Input.Subject,
 		ComposeText:    f.Input.Text,
 		ComposeNote:    note,
@@ -608,6 +609,7 @@ func (s *Server) uiDraftEdit(w http.ResponseWriter, r *http.Request) {
 		ComposeTo:          strings.Join(d.To, ", "),
 		ComposeCC:          strings.Join(d.CC, ", "),
 		ComposeBCC:         strings.Join(d.BCC, ", "),
+		ComposeReplyTo:     strings.Join(d.ReplyTo, ", "),
 		ComposeSubject:     d.Subject,
 		ComposeText:        d.Text,
 		ComposeNote:        note,
@@ -673,7 +675,7 @@ func (s *Server) uiDraftSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Save draft: create or update.
-	d := model.Draft{InboxID: box.ID, FromAddress: in.FromAddress, To: in.To, CC: in.CC, BCC: in.BCC, Subject: in.Subject, Text: in.Text, HTML: in.HTML}
+	d := model.Draft{InboxID: box.ID, FromAddress: in.FromAddress, To: in.To, CC: in.CC, BCC: in.BCC, ReplyTo: in.ReplyTo, Subject: in.Subject, Text: in.Text, HTML: in.HTML}
 	if draftID != "" {
 		d.ID = draftID
 		d, err = s.Service.Store.UpdateDraft(r.Context(), p, d)
@@ -1457,7 +1459,7 @@ func (s *Server) uiComposeSend(w http.ResponseWriter, r *http.Request) {
 	in.InboxID = box.ID
 	// Save Draft button on the compose form.
 	if r.Form.Get("action") == "draft" {
-		d := model.Draft{InboxID: box.ID, FromAddress: in.FromAddress, To: in.To, CC: in.CC, BCC: in.BCC, Subject: in.Subject, Text: in.Text, HTML: in.HTML}
+		d := model.Draft{InboxID: box.ID, FromAddress: in.FromAddress, To: in.To, CC: in.CC, BCC: in.BCC, ReplyTo: in.ReplyTo, Subject: in.Subject, Text: in.Text, HTML: in.HTML}
 		if id := r.Form.Get("draft_id"); id != "" {
 			d.ID = id
 			d, err = s.Service.Store.UpdateDraft(r.Context(), p, d)
@@ -1690,6 +1692,7 @@ func (s *Server) parseMessageForm(w http.ResponseWriter, r *http.Request) (app.S
 		To:          formAddresses(r, "to"),
 		CC:          formAddresses(r, "cc"),
 		BCC:         formAddresses(r, "bcc"),
+		ReplyTo:     formAddresses(r, "reply_to"),
 		Subject:     strings.TrimSpace(r.Form.Get("subject")),
 		Text:        r.Form.Get("text"),
 		Attachments: atts,

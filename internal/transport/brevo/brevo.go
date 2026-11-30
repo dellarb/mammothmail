@@ -85,6 +85,11 @@ func Send(ctx context.Context, c Config, m transport.OutboundMessage) (SendResul
 	if err := netutil.ValidateBaseURL(base); err != nil {
 		return SendResult{}, err
 	}
+	// Brevo's replyTo is a single contact; refuse rather than silently drop
+	// the rest of a multi-address Reply-To.
+	if len(m.ReplyTo) > 1 {
+		return SendResult{}, &transport.PermanentError{Err: fmt.Errorf("brevo supports a single Reply-To address")}
+	}
 	p := payload{
 		Sender:      recipient{Email: m.FromAddress},
 		To:          recipients(m.To),
@@ -98,6 +103,9 @@ func Send(ctx context.Context, c Config, m transport.OutboundMessage) (SendResul
 	if m.FromName != "" {
 		p.Sender.Name = m.FromName
 		p.ReplyTo.Name = m.FromName
+	}
+	if len(m.ReplyTo) == 1 {
+		p.ReplyTo = recipient{Email: m.ReplyTo[0]}
 	}
 	// Brevo's API does not support standard email headers: it assigns its own
 	// Message-ID and returns it in the response. Supplying Message-ID made

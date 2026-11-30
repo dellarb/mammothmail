@@ -1200,6 +1200,9 @@ sent — in one request:
 - Draft reads include an `attachments` array, and
   `GET /v1/drafts/{id}/attachments/{attId}` downloads one attachment's bytes.
 - `sender` is accepted on draft writes as an alias for `from_address`.
+- `reply_to` (an array) is stored on the draft, shown on the approval review
+  and approval email, frozen into the approval fingerprint, and written as the
+  sent message's `Reply-To` header.
 - `POST /v1/drafts/{id}/send` returns `provider_message_id` like `/v1/send`.
 
 ### Draft approval workflow
@@ -1351,8 +1354,16 @@ Idempotency-Key: <caller-generated-key>
 accessible inbox or a non-admin key owns exactly one inbox. `to` must contain at
 least one recipient, `subject` must be non-empty, and at least one of `text` or
 `html` must be non-empty. `sender`,
-`from`, `cc`, `bcc` and `attachments` are optional. `sender` selects the From
+`from`, `cc`, `bcc`, `reply_to` and `attachments` are optional. `sender` selects the From
 identity; `from` selects an inbox and is not a From identity.
+
+`reply_to` (optional, a single address or an array of at most 5) sets the
+message's `Reply-To` header for this message only, so replies go there instead
+of to the From address. Reply-To is not an authenticated identity, so unlike
+`sender` it may be any valid address on any domain and needs no alias or DNS
+setup; it does not affect SPF, DKIM or DMARC alignment. An unparseable address
+is rejected with `400`. Brevo accepts only one Reply-To address, so a message
+with several fails permanently on a Brevo connector.
 
 Common failures use the JSON error envelope with a stable `code`:
 
@@ -1398,8 +1409,8 @@ Idempotency-Key: <caller-generated-key>
 ```
 
 The application creates appropriate `In-Reply-To` and `References` headers.
-`sender` is optional and works as above. The optional `to`, `cc` and `bcc`
-fields accept a single address or an array, as on send. Omit `to` to use the
+`sender` is optional and works as above. The optional `to`, `cc`, `bcc` and
+`reply_to` fields accept a single address or an array, as on send. Omit `to` to use the
 original sender for inbound messages or original To recipients for outbound
 messages; an unknown-direction message requires explicit recipients. An
 optional `subject` overrides the default `Re:` subject. `text`, `html` and
@@ -1428,8 +1439,8 @@ Works with both locally stored and standalone/connected messages, using the
 same forwarding logic as the web UI. The source message determines the sending
 inbox; there is no separate `inbox_id` or `from` selector.
 
-`to` is required. Optional `sender`, `cc`, `bcc`, `subject`, `text`, `html` and
-base64 `attachments` have the same names and types as send/reply. Recipient
+`to` is required. Optional `sender`, `cc`, `bcc`, `reply_to`, `subject`, `text`,
+`html` and base64 `attachments` have the same names and types as send/reply. Recipient
 fields accept either a single address or an array. If `subject` is omitted or
 empty, it defaults to `Fwd:` plus the original subject (without adding another
 prefix when already present).

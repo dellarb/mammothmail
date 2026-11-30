@@ -33,6 +33,7 @@ type draftWriteInput struct {
 	To          *[]string            `json:"to,omitempty"`
 	CC          *[]string            `json:"cc,omitempty"`
 	BCC         *[]string            `json:"bcc,omitempty"`
+	ReplyTo     *[]string            `json:"reply_to,omitempty"`
 	Subject     *string              `json:"subject,omitempty"`
 	Text        *string              `json:"text,omitempty"`
 	HTML        *string              `json:"html,omitempty"`
@@ -74,6 +75,7 @@ func draftFromInput(in draftWriteInput) model.Draft {
 		To:               derefStrings(in.To),
 		CC:               derefStrings(in.CC),
 		BCC:              derefStrings(in.BCC),
+		ReplyTo:          derefStrings(in.ReplyTo),
 		Subject:          derefString(in.Subject),
 		Text:             derefString(in.Text),
 		HTML:             derefString(in.HTML),
@@ -105,6 +107,9 @@ func patchDraft(in draftWriteInput, old model.Draft) model.Draft {
 	}
 	if in.BCC != nil {
 		d.BCC = derefStrings(in.BCC)
+	}
+	if in.ReplyTo != nil {
+		d.ReplyTo = derefStrings(in.ReplyTo)
 	}
 	if in.Subject != nil {
 		d.Subject = *in.Subject

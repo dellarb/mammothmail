@@ -334,7 +334,7 @@ func existingRemoteUIDsTx(ctx context.Context, tx *sql.Tx, inboxID, folderPath s
 func draftBodyBytes(d model.Draft) int64 { return int64(len(d.Text) + len(d.HTML)) }
 
 func getDraftTx(ctx context.Context, tx *sql.Tx, accountID, id string) (model.Draft, error) {
-	d, err := scanDraft(tx.QueryRowContext(ctx, `SELECT id,inbox_id,reply_to_message_id,from_address,from_name,to_json,cc_json,bcc_json,subject,text_body,html_body,status,created_at,updated_at FROM drafts WHERE id=? AND account_id=?`, id, accountID))
+	d, err := scanDraft(tx.QueryRowContext(ctx, `SELECT id,inbox_id,reply_to_message_id,from_address,from_name,to_json,cc_json,bcc_json,reply_to_json,subject,text_body,html_body,status,created_at,updated_at FROM drafts WHERE id=? AND account_id=?`, id, accountID))
 	if err == sql.ErrNoRows {
 		return d, ErrNotFound
 	}

@@ -43,7 +43,7 @@ func TestFutureAdditiveMigrationAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, actual := testDB(t)
-	registered := append(migrations(), migration{"006", ddl, hash})
+	registered := append(migrations(), migration{"007", ddl, hash})
 	if err := migrate(ctx, actual, registered); err != nil {
 		t.Fatal(err)
 	}
@@ -54,14 +54,14 @@ func TestFutureAdditiveMigrationAndRollback(t *testing.T) {
 		t.Fatal("older binary accepted a newer public database")
 	}
 	_, failed := testDB(t)
-	broken := append(migrations(), migration{"006", ddl + ` SELECT * FROM nonexistent_table;`, hash})
+	broken := append(migrations(), migration{"007", ddl + ` SELECT * FROM nonexistent_table;`, hash})
 	if err := migrate(ctx, failed, broken); err == nil {
 		t.Fatal("failed migration accepted")
 	}
 	if err := Validate(ctx, failed); err != nil {
 		t.Fatal("failed additive migration changed baseline or marker", err)
 	}
-	broken[5] = migration{"006", ddl, strings.Repeat("0", 64)}
+	broken[6] = migration{"007", ddl, strings.Repeat("0", 64)}
 	if err := migrate(ctx, failed, broken); err == nil {
 		t.Fatal("incorrect target schema hash accepted")
 	}

@@ -111,3 +111,22 @@ func TestSendClientTimeoutIsAmbiguous(t *testing.T) {
 		t.Fatalf("timeout error %v should be ambiguous", err)
 	}
 }
+
+func TestOutboundSendReplyToHeader(t *testing.T) {
+	var fields map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fields, _ = readMultipart(t, r)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"id":"<mg-rt>"}`)
+	}))
+	defer srv.Close()
+	_, err := mailgun.Send(context.Background(), mailgun.Config{APIKey: "key", Domain: "mg.example.com", APIBase: srv.URL}, mailgun.SendRequest{
+		From: "hermes@example.com", To: []string{"friend@example.net"}, ReplyTo: []string{"a@elsewhere.org", "b@elsewhere.org"}, Subject: "Hi", Text: "body",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fields["h:Reply-To"] != "a@elsewhere.org, b@elsewhere.org" {
+		t.Fatalf("fields %#v", fields)
+	}
+}

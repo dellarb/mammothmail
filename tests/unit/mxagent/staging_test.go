@@ -28,7 +28,7 @@ func TestBuiltAttachmentPassesSMTPReceiver(t *testing.T) {
 		WriteTimeout: 5 * time.Second, DataTimeout: 5 * time.Second, DNSTimeout: time.Second,
 	}, d)
 	defer stop()
-	raw, err := mailparse.BuildMessage(mailparse.Address{Address: "sender@outside.test"}, []string{"box@example.test"}, nil, nil, "attachment", "body", "", "<attachment@outside.test>", "", nil, time.Now(), []mailparse.Attachment{{Filename: "large.bin", Content: bytes.Repeat([]byte("x"), 10240)}})
+	raw, err := mailparse.BuildMessage(mailparse.Address{Address: "sender@outside.test"}, []string{"box@example.test"}, nil, nil, nil, "attachment", "body", "", "<attachment@outside.test>", "", nil, time.Now(), []mailparse.Attachment{{Filename: "large.bin", Content: bytes.Repeat([]byte("x"), 10240)}})
 	if err != nil {
 		t.Fatal(err)
 	}

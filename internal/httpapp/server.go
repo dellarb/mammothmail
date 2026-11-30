@@ -962,6 +962,7 @@ func (s *Server) preserveComposeOnExpiry(w http.ResponseWriter, r *http.Request)
 		To:          formAddresses(r, "to"),
 		CC:          formAddresses(r, "cc"),
 		BCC:         formAddresses(r, "bcc"),
+		ReplyTo:     formAddresses(r, "reply_to"),
 		Subject:     strings.TrimSpace(r.Form.Get("subject")),
 		Text:        r.Form.Get("text"),
 	}

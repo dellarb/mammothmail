@@ -673,9 +673,12 @@ type Draft struct {
 	To          []string `json:"to"`
 	CC          []string `json:"cc,omitempty"`
 	BCC         []string `json:"bcc,omitempty"`
-	Subject     string   `json:"subject"`
-	Text        string   `json:"text"`
-	HTML        string   `json:"html,omitempty"`
+	// ReplyTo is the optional Reply-To list written on the sent message. It
+	// is part of the approval fingerprint, like the recipients.
+	ReplyTo []string `json:"reply_to,omitempty"`
+	Subject string   `json:"subject"`
+	Text    string   `json:"text"`
+	HTML    string   `json:"html,omitempty"`
 	// Status is one of DraftStatusDraft, DraftStatusPendingApproval or
 	// DraftStatusRejected.
 	Status string `json:"status,omitempty"`

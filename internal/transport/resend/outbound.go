@@ -30,6 +30,7 @@ type payload struct {
 	To          []string          `json:"to"`
 	CC          []string          `json:"cc,omitempty"`
 	BCC         []string          `json:"bcc,omitempty"`
+	ReplyTo     []string          `json:"reply_to,omitempty"`
 	Subject     string            `json:"subject"`
 	HTML        string            `json:"html,omitempty"`
 	Text        string            `json:"text,omitempty"`
@@ -86,6 +87,7 @@ func Send(ctx context.Context, c Config, m transport.OutboundMessage) (SendResul
 		To:      m.To,
 		CC:      m.CC,
 		BCC:     m.BCC,
+		ReplyTo: m.ReplyTo,
 		Subject: m.Subject,
 		HTML:    m.HTML,
 		Text:    m.Text,

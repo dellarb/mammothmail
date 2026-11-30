@@ -11,12 +11,15 @@ import (
 type OutboundMessage struct {
 	FromName, FromAddress string
 	To, CC, BCC           []string
-	Subject, Text, HTML   string
-	MessageID             string
-	InReplyTo             string
-	References            []string
-	RawMIME               []byte
-	Attachments           []OutboundAttachment
+	// ReplyTo is the optional Reply-To address list. Raw-MIME transports
+	// already carry it in RawMIME; structured adapters map it explicitly.
+	ReplyTo             []string
+	Subject, Text, HTML string
+	MessageID           string
+	InReplyTo           string
+	References          []string
+	RawMIME             []byte
+	Attachments         []OutboundAttachment
 	// IdempotencyKey, when set, is a stable key for the logical send (the local
 	// message id). Adapters whose provider supports idempotency keys pass it so
 	// a retry after a lost success response does not deliver a duplicate. It is

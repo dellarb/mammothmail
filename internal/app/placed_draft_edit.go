@@ -36,6 +36,7 @@ var ErrPlacedDraftChanged = errors.New("the draft changed in the connected mailb
 // PlacedDraftFields is the editable envelope of a placed draft.
 type PlacedDraftFields struct {
 	To, CC, BCC           []string
+	ReplyTo               []string
 	Subject, Text, HTML   string
 	FromAddress, FromName string
 }
@@ -391,7 +392,7 @@ func (m *RemoteMailboxService) rebuildPlacedDraft(ctx context.Context, p model.P
 	if date.IsZero() {
 		date = time.Now().UTC()
 	}
-	raw, err := mailparse.BuildDraftMessage(from, f.To, f.CC, f.BCC, f.Subject, f.Text, f.HTML, messageID, parsed.InReplyTo, parsed.References, date.UTC(), parts)
+	raw, err := mailparse.BuildDraftMessage(from, f.To, f.CC, f.BCC, f.ReplyTo, f.Subject, f.Text, f.HTML, messageID, parsed.InReplyTo, parsed.References, date.UTC(), parts)
 	if err != nil {
 		return nil, err
 	}
@@ -405,7 +406,7 @@ func placedDraftFromFile(path string) (PlacedDraft, error) {
 		return PlacedDraft{}, err
 	}
 	out := PlacedDraft{Fields: PlacedDraftFields{
-		To: parsed.To, CC: parsed.CC, BCC: parsed.BCC, Subject: parsed.Subject, Text: parsed.Text, HTML: parsed.HTML,
+		To: parsed.To, CC: parsed.CC, BCC: parsed.BCC, ReplyTo: parsed.ReplyTo, Subject: parsed.Subject, Text: parsed.Text, HTML: parsed.HTML,
 		FromAddress: parsed.From.Address, FromName: parsed.From.Name,
 	}}
 	for _, a := range parsed.Attachments {

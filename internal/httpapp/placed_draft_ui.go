@@ -70,6 +70,7 @@ func (s *Server) renderPlacedDraftEditor(w http.ResponseWriter, r *http.Request,
 		ComposeTo:          strings.Join(pd.Fields.To, ", "),
 		ComposeCC:          strings.Join(pd.Fields.CC, ", "),
 		ComposeBCC:         strings.Join(pd.Fields.BCC, ", "),
+		ComposeReplyTo:     strings.Join(pd.Fields.ReplyTo, ", "),
 		ComposeSubject:     pd.Fields.Subject,
 		ComposeText:        pd.Fields.Text,
 		ComposeNote:        note,
@@ -112,7 +113,7 @@ func (s *Server) savePlacedDraftFromForm(w http.ResponseWriter, r *http.Request,
 		return true
 	}
 	fields := app.PlacedDraftFields{
-		To: in.To, CC: in.CC, BCC: in.BCC,
+		To: in.To, CC: in.CC, BCC: in.BCC, ReplyTo: in.ReplyTo,
 		Subject: in.Subject, Text: in.Text,
 		FromAddress: in.FromAddress,
 	}

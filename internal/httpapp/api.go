@@ -1441,6 +1441,7 @@ func (s *Server) apiSend(w http.ResponseWriter, r *http.Request) {
 		To          stringList           `json:"to"`
 		CC          stringList           `json:"cc,omitempty"`
 		BCC         stringList           `json:"bcc,omitempty"`
+		ReplyTo     stringList           `json:"reply_to,omitempty"`
 		Subject     string               `json:"subject"`
 		Text        string               `json:"text"`
 		HTML        string               `json:"html,omitempty"`
@@ -1472,7 +1473,7 @@ func (s *Server) apiSend(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "inbox_id or from is required")
 		return
 	}
-	res, err := s.Service.Send(r.Context(), p, app.SendInput{InboxID: in.InboxID, FromAddress: in.Sender, To: []string(in.To), CC: []string(in.CC), BCC: []string(in.BCC), Subject: in.Subject, Text: in.Text, HTML: in.HTML, Attachments: in.Attachments}, idemKey(r))
+	res, err := s.Service.Send(r.Context(), p, app.SendInput{InboxID: in.InboxID, FromAddress: in.Sender, To: []string(in.To), CC: []string(in.CC), BCC: []string(in.BCC), ReplyTo: []string(in.ReplyTo), Subject: in.Subject, Text: in.Text, HTML: in.HTML, Attachments: in.Attachments}, idemKey(r))
 	if err != nil {
 		mapStoreError(w, err)
 		return
@@ -1499,6 +1500,7 @@ func (s *Server) apiMessageSend(w http.ResponseWriter, r *http.Request, forward 
 		To          stringList           `json:"to,omitempty"`
 		CC          stringList           `json:"cc,omitempty"`
 		BCC         stringList           `json:"bcc,omitempty"`
+		ReplyTo     stringList           `json:"reply_to,omitempty"`
 		Subject     string               `json:"subject,omitempty"`
 		Text        string               `json:"text"`
 		HTML        string               `json:"html,omitempty"`
@@ -1507,7 +1509,7 @@ func (s *Server) apiMessageSend(w http.ResponseWriter, r *http.Request, forward 
 	if !decodeJSONLimit(w, r, &in, s.Service.Config.MaxMessageBytes*2) {
 		return
 	}
-	input := app.SendInput{InboxID: m.InboxID, FromAddress: in.Sender, To: []string(in.To), CC: []string(in.CC), BCC: []string(in.BCC), Subject: in.Subject, Text: in.Text, HTML: in.HTML, Attachments: in.Attachments}
+	input := app.SendInput{InboxID: m.InboxID, FromAddress: in.Sender, To: []string(in.To), CC: []string(in.CC), BCC: []string(in.BCC), ReplyTo: []string(in.ReplyTo), Subject: in.Subject, Text: in.Text, HTML: in.HTML, Attachments: in.Attachments}
 	if forward {
 		input.ForwardOfMessageID = m.ID
 	} else {
@@ -1650,7 +1652,7 @@ func (s *Server) writeDraftResult(w http.ResponseWriter, r *http.Request, p mode
 			mapStoreError(w, derr)
 			return
 		}
-		in := app.SendInput{InboxID: d.InboxID, FromAddress: d.FromAddress, FromName: d.FromName, ReplyToMessageID: d.ReplyToMessageID, To: d.To, CC: d.CC, BCC: d.BCC, Subject: d.Subject, Text: d.Text, HTML: d.HTML}
+		in := app.SendInput{InboxID: d.InboxID, FromAddress: d.FromAddress, FromName: d.FromName, ReplyToMessageID: d.ReplyToMessageID, To: d.To, CC: d.CC, BCC: d.BCC, ReplyTo: d.ReplyTo, Subject: d.Subject, Text: d.Text, HTML: d.HTML}
 		res, err := s.Service.SendDraft(r.Context(), p, draftID, in, idemKey(r))
 		if err != nil {
 			mapStoreError(w, err)
@@ -1701,7 +1703,7 @@ func (s *Server) apiDraftSend(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, store.ErrForbidden)
 		return
 	}
-	if !missing && (in.To != nil || in.CC != nil || in.BCC != nil || in.Subject != nil || in.Text != nil || in.HTML != nil || in.FromAddress != "" || in.Sender != "") {
+	if !missing && (in.To != nil || in.CC != nil || in.BCC != nil || in.ReplyTo != nil || in.Subject != nil || in.Text != nil || in.HTML != nil || in.FromAddress != "" || in.Sender != "") {
 		if _, err = s.Service.Store.UpdateDraft(r.Context(), p, patchDraft(in, d)); err != nil {
 			mapStoreError(w, err)
 			return
@@ -1735,7 +1737,7 @@ func (s *Server) apiDraftRequestSend(w http.ResponseWriter, r *http.Request) {
 	}
 	// Optional body overrides and attachments are applied before freezing, so an
 	// assistant can edit and submit in one request.
-	if in.To != nil || in.CC != nil || in.BCC != nil || in.Subject != nil || in.Text != nil || in.HTML != nil || in.FromAddress != "" || in.Sender != "" {
+	if in.To != nil || in.CC != nil || in.BCC != nil || in.ReplyTo != nil || in.Subject != nil || in.Text != nil || in.HTML != nil || in.FromAddress != "" || in.Sender != "" {
 		if _, err = s.Service.Store.UpdateDraft(r.Context(), p, patchDraft(in, d)); err != nil {
 			mapStoreError(w, err)
 			return

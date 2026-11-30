@@ -402,7 +402,7 @@ func TestUIAttachmentDownloadAndInline(t *testing.T) {
 	t.Parallel()
 	svc, h, u, _, box := httpFixture(t)
 	raw, err := mailparse.BuildMessage(
-		mailparse.Address{Address: "alice@outside.test"}, []string{box.Address}, nil, nil,
+		mailparse.Address{Address: "alice@outside.test"}, []string{box.Address}, nil, nil, nil,
 		"With attachment", "see attached", "", "<a1@outside.test>", "", nil, time.Now().UTC(),
 		[]mailparse.Attachment{{Filename: "note.png", ContentType: "image/png", Content: []byte("attached bytes")}},
 	)

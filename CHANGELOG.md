@@ -8,6 +8,16 @@ All notable changes to Mammoth Mail are documented here. This project follows
 
 ### Added
 
+- **Per-message Reply-To.** Send, reply, forward and drafts accept an optional
+  `reply_to` (one address or a list of up to 5), and the compose form has a
+  Reply-To field. Replies then go to that address instead of the From address.
+  Reply-To is not an authenticated identity, so it needs no alias or DNS setup
+  and does not affect deliverability. It is written into the stored MIME, so
+  every retry and every connector carries it, and it is covered by the DKIM
+  signature on Direct MX sends. On drafts it appears on the approval review and
+  approval email and is part of the approval fingerprint; drafts already
+  pending approval keep their fingerprint. Migration 006 adds the draft column.
+
 - **A mailbox that keeps failing is no longer retried at full cadence.** After a
   failed automatic detection pass the next attempt waits for the inbox's own
   quick-poll interval, doubling per consecutive failure up to ten minutes, with a

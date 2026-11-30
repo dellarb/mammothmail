@@ -796,6 +796,7 @@ type pageData struct {
 
 	ComposeTitle, ComposeAction, ComposeCancel string
 	ComposeTo, ComposeCC, ComposeBCC           string
+	ComposeReplyTo                             string
 	ComposeSubject, ComposeText, ComposeNote   string
 	ComposeError, ComposeFlash                 string
 	ComposeDraftID                             string
