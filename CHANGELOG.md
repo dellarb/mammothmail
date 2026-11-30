@@ -8,6 +8,13 @@ All notable changes to Mammoth Mail are documented here. This project follows
 
 ### Added
 
+- **Default Reply-To per inbox.** The Identity tab of inbox settings and
+  `PATCH /v1/inboxes/{id}` (`reply_to`) set a Reply-To that persists: any send,
+  reply, forward or new draft that names none of its own gets it, and the compose
+  form shows it. A message's own Reply-To replaces it. Drafts take the default
+  when saved, so what an approver sees is what is sent. Migration 007 adds the
+  inbox column.
+
 - **Per-message Reply-To.** Send, reply, forward and drafts accept an optional
   `reply_to` (one address or a list of up to 5), and the compose form has a
   Reply-To field. Replies then go to that address instead of the From address.

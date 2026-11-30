@@ -50,7 +50,7 @@ func TestLocalApprovalRenameRewritesStoredMode(t *testing.T) {
 	if got := scalar(t, db, `SELECT count(*) FROM inboxes WHERE authoring_mode='mailmoose_approval'`); got != 0 {
 		t.Fatal("old approval mode remains on an inbox")
 	}
-	if got := scalar(t, db, `SELECT count(*) FROM schema_migrations`); got != 6 {
+	if got := scalar(t, db, `SELECT count(*) FROM schema_migrations`); got != 7 {
 		t.Fatalf("migration markers = %d, want the full public lineage", got)
 	}
 	if err := dbschema.Validate(context.Background(), db); err != nil {

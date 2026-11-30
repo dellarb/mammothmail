@@ -194,6 +194,10 @@ type Inbox struct {
 	// DefaultSender is the full address compose/reply preselects as From. It is
 	// the primary Address or one of Aliases; empty means the primary.
 	DefaultSender string `json:"default_sender,omitempty"`
+	// ReplyTo is the inbox's default Reply-To list (at most 5 addresses). A
+	// send, reply, forward or new draft that names no Reply-To of its own takes
+	// it; empty means none. It is not an identity: no alias or DNS is needed.
+	ReplyTo []string `json:"reply_to,omitempty"`
 	// TrashRetentionDays overrides the account's Trash auto-purge window for
 	// this inbox. Nil (absent) inherits the account setting; 0 keeps this
 	// inbox's trashed mail until purged by hand even if the account auto-purges.

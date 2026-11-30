@@ -147,7 +147,7 @@ const inboxBody = `<div class="pagehead"><div class="inboxhead"><h1 class="inbox
 {{template "select-banner" .}}
 {{template "live-list-card" .}}</div></div>`
 
-const composeBody = `<div class="toolbar"><a href="{{.ComposeCancel}}">← Cancel</a></div><section class="card"><h1>{{.ComposeTitle}}</h1>{{if .ComposeError}}<div class="error">{{.ComposeError}}</div>{{end}}<form method="post" action="{{.ComposeAction}}" enctype="multipart/form-data"><input type="hidden" name="_csrf" value="{{.CSRF}}"><input type="hidden" name="_flash" value="{{.ComposeFlash}}"><input type="hidden" name="draft_id" value="{{.ComposeDraftID}}"><input type="hidden" name="draft_marker" value="{{.ComposeMarker}}"><input type="hidden" name="return_to" value="{{.ComposeCancel}}">{{if gt (len .ComposeFromOptions) 1}}<label>From</label><select name="sender">{{$from := .ComposeFrom}}{{range .ComposeFromOptions}}<option value="{{.Address}}"{{if eq .Address $from}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{else if .ComposeFromOptions}}<label>From</label><input value="{{(index .ComposeFromOptions 0).Label}}" disabled>{{end}}<label>To</label><input name="to" value="{{.ComposeTo}}" placeholder="someone@example.com" required><div class="row"><div><label>Cc</label><input name="cc" value="{{.ComposeCC}}"></div><div><label>Bcc</label><input name="bcc" value="{{.ComposeBCC}}"></div></div><label>Reply-To</label><input name="reply_to" value="{{.ComposeReplyTo}}" placeholder="Optional; replies go to the From address when empty"><label>Subject</label><input name="subject" value="{{.ComposeSubject}}"><label>Message</label><textarea name="text" rows="14">{{.ComposeText}}</textarea>{{if not .ComposePlaced}}<label>Attachments</label><div class="attach-drop" id="attach-drop"><p class="attach-hint">Drag &amp; drop files here, or</p><label class="btn secondary attach-browse" for="attachments">Choose files</label><input class="attach-input" type="file" id="attachments" name="attachments" multiple><ul class="attach-list" id="attach-list"></ul></div><div class="attach-overlay" id="attach-overlay" hidden aria-hidden="true"><div class="attach-overlay-inner">Drop files to attach</div></div>{{end}}{{if .ComposeNote}}<p class="muted">{{.ComposeNote}}</p>{{end}}<div class="dialog-actions"><a class="btn secondary" href="{{.ComposeCancel}}">Cancel</a><button type="submit" name="action" value="draft" class="secondary">Save draft</button>{{if not .ComposePlaced}}<button type="submit" name="action" value="send">Send</button>{{end}}</div></form></section>`
+const composeBody = `<div class="toolbar"><a href="{{.ComposeCancel}}">← Cancel</a></div><section class="card"><h1>{{.ComposeTitle}}</h1>{{if .ComposeError}}<div class="error">{{.ComposeError}}</div>{{end}}<form method="post" action="{{.ComposeAction}}" enctype="multipart/form-data"><input type="hidden" name="_csrf" value="{{.CSRF}}"><input type="hidden" name="_flash" value="{{.ComposeFlash}}"><input type="hidden" name="draft_id" value="{{.ComposeDraftID}}"><input type="hidden" name="draft_marker" value="{{.ComposeMarker}}"><input type="hidden" name="return_to" value="{{.ComposeCancel}}">{{if gt (len .ComposeFromOptions) 1}}<label>From</label><select name="sender">{{$from := .ComposeFrom}}{{range .ComposeFromOptions}}<option value="{{.Address}}"{{if eq .Address $from}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{else if .ComposeFromOptions}}<label>From</label><input value="{{(index .ComposeFromOptions 0).Label}}" disabled>{{end}}<label>To</label><input name="to" value="{{.ComposeTo}}" placeholder="someone@example.com" required><div class="row"><div><label>Cc</label><input name="cc" value="{{.ComposeCC}}"></div><div><label>Bcc</label><input name="bcc" value="{{.ComposeBCC}}"></div></div><label>Reply-To</label><input name="reply_to" value="{{.ComposeReplyTo}}" placeholder="{{if .ComposeReplyToDefault}}Default: {{.ComposeReplyToDefault}} (used when empty){{else}}Optional; replies go to the From address when empty{{end}}"><label>Subject</label><input name="subject" value="{{.ComposeSubject}}"><label>Message</label><textarea name="text" rows="14">{{.ComposeText}}</textarea>{{if not .ComposePlaced}}<label>Attachments</label><div class="attach-drop" id="attach-drop"><p class="attach-hint">Drag &amp; drop files here, or</p><label class="btn secondary attach-browse" for="attachments">Choose files</label><input class="attach-input" type="file" id="attachments" name="attachments" multiple><ul class="attach-list" id="attach-list"></ul></div><div class="attach-overlay" id="attach-overlay" hidden aria-hidden="true"><div class="attach-overlay-inner">Drop files to attach</div></div>{{end}}{{if .ComposeNote}}<p class="muted">{{.ComposeNote}}</p>{{end}}<div class="dialog-actions"><a class="btn secondary" href="{{.ComposeCancel}}">Cancel</a><button type="submit" name="action" value="draft" class="secondary">Save draft</button>{{if not .ComposePlaced}}<button type="submit" name="action" value="send">Send</button>{{end}}</div></form></section>`
 
 const draftReviewBody = `<div class="toolbar"><a href="/ui/inboxes/{{.Inbox.ID}}/drafts">← Back to drafts</a></div>
 {{if .Notice}}<div class="ok notice" role="status" aria-live="polite">{{.Notice}}</div>{{end}}
@@ -249,6 +249,7 @@ func (s *Server) renderComposeFlash(w http.ResponseWriter, r *http.Request, p mo
 	if f.Input.InboxID != "" {
 		if box, err := s.Service.Store.GetInboxInternal(r.Context(), p.AccountID, f.Input.InboxID); err == nil {
 			data.ComposeFromOptions, data.ComposeFrom = composeFromOptions(box, f.Input.FromAddress)
+			data.ComposeReplyToDefault = strings.Join(box.ReplyTo, ", ")
 		}
 	}
 	s.render(w, r, composeBody, data)
@@ -599,23 +600,24 @@ func (s *Server) uiDraftEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	fromOptions, from := composeFromOptions(box, d.FromAddress)
 	s.render(w, r, composeBody, pageData{
-		Title:              "Edit Draft",
-		Principal:          p,
-		CSRF:               csrf(r),
-		Account:            acc,
-		ComposeTitle:       "Edit Draft",
-		ComposeAction:      actionWithCSRF("/ui/inboxes/"+box.ID+"/drafts/"+d.ID+"/save", csrf(r)),
-		ComposeCancel:      "/ui/inboxes/" + box.ID + "/drafts",
-		ComposeTo:          strings.Join(d.To, ", "),
-		ComposeCC:          strings.Join(d.CC, ", "),
-		ComposeBCC:         strings.Join(d.BCC, ", "),
-		ComposeReplyTo:     strings.Join(d.ReplyTo, ", "),
-		ComposeSubject:     d.Subject,
-		ComposeText:        d.Text,
-		ComposeNote:        note,
-		ComposeDraftID:     d.ID,
-		ComposeFrom:        from,
-		ComposeFromOptions: fromOptions,
+		Title:                 "Edit Draft",
+		Principal:             p,
+		CSRF:                  csrf(r),
+		Account:               acc,
+		ComposeTitle:          "Edit Draft",
+		ComposeAction:         actionWithCSRF("/ui/inboxes/"+box.ID+"/drafts/"+d.ID+"/save", csrf(r)),
+		ComposeCancel:         "/ui/inboxes/" + box.ID + "/drafts",
+		ComposeTo:             strings.Join(d.To, ", "),
+		ComposeCC:             strings.Join(d.CC, ", "),
+		ComposeBCC:            strings.Join(d.BCC, ", "),
+		ComposeReplyTo:        strings.Join(d.ReplyTo, ", "),
+		ComposeReplyToDefault: strings.Join(box.ReplyTo, ", "),
+		ComposeSubject:        d.Subject,
+		ComposeText:           d.Text,
+		ComposeNote:           note,
+		ComposeDraftID:        d.ID,
+		ComposeFrom:           from,
+		ComposeFromOptions:    fromOptions,
 	})
 }
 
@@ -1431,15 +1433,16 @@ func (s *Server) uiCompose(w http.ResponseWriter, r *http.Request) {
 	acc, _ := s.Service.Store.GetAccount(r.Context(), p.AccountID)
 	fromOptions, from := composeFromOptions(box, "")
 	s.render(w, r, composeBody, pageData{
-		Title:              "Compose",
-		Principal:          p,
-		CSRF:               csrf(r),
-		Account:            acc,
-		ComposeTitle:       "New message",
-		ComposeAction:      actionWithCSRF("/ui/inboxes/"+box.ID+"/send", csrf(r)),
-		ComposeCancel:      "/ui/inboxes/" + box.ID,
-		ComposeFrom:        from,
-		ComposeFromOptions: fromOptions,
+		Title:                 "Compose",
+		Principal:             p,
+		CSRF:                  csrf(r),
+		Account:               acc,
+		ComposeTitle:          "New message",
+		ComposeAction:         actionWithCSRF("/ui/inboxes/"+box.ID+"/send", csrf(r)),
+		ComposeCancel:         "/ui/inboxes/" + box.ID,
+		ComposeFrom:           from,
+		ComposeFromOptions:    fromOptions,
+		ComposeReplyToDefault: strings.Join(box.ReplyTo, ", "),
 	})
 }
 
@@ -1520,6 +1523,7 @@ func (s *Server) composeMessage(w http.ResponseWriter, r *http.Request, kind str
 	if b, err := s.Service.Store.GetInboxInternal(r.Context(), p.AccountID, m.InboxID); err == nil {
 		box = b
 		data.ComposeFromOptions, data.ComposeFrom = composeFromOptions(box, "")
+		data.ComposeReplyToDefault = strings.Join(box.ReplyTo, ", ")
 	}
 	switch kind {
 	case "reply":

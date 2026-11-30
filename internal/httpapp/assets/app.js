@@ -4972,6 +4972,10 @@ function clearUrlParams(names) {
       editPrimary = btn.dataset.address || '';
       editPrimaryName = btn.dataset.name || '';
       editDesired = btn.dataset.defaultSender || '';
+      var replyToEl = document.getElementById('inbox-edit-reply-to');
+      if (replyToEl) {
+        replyToEl.value = btn.dataset.replyTo || '';
+      }
       aliasEditor.setAliases(btn.dataset.aliases || '', btn.dataset.aliasNames || '');
       try {
         editExternal = JSON.parse(btn.dataset.externalAliases || '[]') || [];

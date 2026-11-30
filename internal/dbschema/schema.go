@@ -106,6 +106,17 @@ const DraftReplyTo = `ALTER TABLE drafts ADD COLUMN reply_to_json TEXT NOT NULL 
 // DraftReplyToHash pins the schema after the draft Reply-To column.
 const DraftReplyToHash = "ee475219f9b337345b122ae2a9cacdefb0a296bd35a35995713357627af34df0"
 
+// InboxReplyTo stores an inbox's default Reply-To list (JSON array). It is
+// applied to a send, reply, forward or new draft that names no Reply-To of its
+// own, and is frozen into the message at that point, so changing it later never
+// alters mail already queued or drafted. The column is additive and defaults to
+// an empty list. A replay must drop the column first (ADD COLUMN has no IF NOT
+// EXISTS form), as the lineage-replay tests do alongside deleting the marker.
+const InboxReplyTo = `ALTER TABLE inboxes ADD COLUMN reply_to_json TEXT NOT NULL DEFAULT '[]';`
+
+// InboxReplyToHash pins the schema after the inbox Reply-To column.
+const InboxReplyToHash = "8b2b217c34d7520e05744a3d830563c17043d29340f72448f6a1c5ead71e7917"
+
 // Queryer is the read surface shared by a pinned connection and a transaction.
 type Queryer interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
@@ -126,6 +137,7 @@ func migrations() []migration {
 		{"004", AuthoringLocalApprovalRename, AuthoringLocalApprovalRenameHash},
 		{"005", UnreadCountIndexes, UnreadCountIndexesHash},
 		{"006", DraftReplyTo, DraftReplyToHash},
+		{"007", InboxReplyTo, InboxReplyToHash},
 	}
 }
 

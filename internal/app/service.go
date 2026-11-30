@@ -1919,6 +1919,11 @@ func (s *Service) sendWithLimit(ctx context.Context, accountID string, in SendIn
 	if err != nil {
 		return SendResult{}, err
 	}
+	// No Reply-To of its own: take the inbox default (set in its Identity
+	// settings). It is written into the stored MIME like an explicit one.
+	if len(replyTo) == 0 {
+		replyTo = inbox.ReplyTo
+	}
 	subject := strings.TrimSpace(in.Subject)
 	if in.ReplyToMessageID != "" {
 		target, rerr := s.resolveSendSource(ctx, accountID, inbox.ID, in.ReplyToMessageID)

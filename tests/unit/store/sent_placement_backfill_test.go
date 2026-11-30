@@ -96,10 +96,13 @@ func TestUpgradeBackfillsUnfiledSentPlacements(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `DROP INDEX IF EXISTS idx_messages_unread`); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.ExecContext(ctx, `ALTER TABLE inboxes DROP COLUMN reply_to_json`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.ExecContext(ctx, `ALTER TABLE drafts DROP COLUMN reply_to_json`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version IN ('003','004','005','006')`); err != nil {
+	if _, err := db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version IN ('003','004','005','006','007')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {

@@ -294,6 +294,7 @@ func (s *Server) apiInbox(w http.ResponseWriter, r *http.Request) {
 			Aliases                *[]string          `json:"aliases"`
 			AliasNames             *map[string]string `json:"alias_names"`
 			DefaultSender          *string            `json:"default_sender"`
+			ReplyTo                *stringList        `json:"reply_to"`
 			TrashRetentionDays     json.RawMessage    `json:"trash_retention_days"`
 			StorageQuotaBytes      json.RawMessage    `json:"storage_quota_bytes"`
 			AutoMarkReadOnDelivery *bool              `json:"auto_mark_read_on_delivery"`
@@ -421,6 +422,16 @@ func (s *Server) apiInbox(w http.ResponseWriter, r *http.Request) {
 			// Apply after aliases so a sender may reference a just-set alias.
 			if err := s.Service.Store.SetInboxDefaultSender(r.Context(), p.AccountID, id, *in.DefaultSender); err != nil {
 				mapStoreError(w, err)
+				return
+			}
+		}
+		if in.ReplyTo != nil {
+			if err := s.Service.Store.SetInboxReplyTo(r.Context(), p.AccountID, id, []string(*in.ReplyTo)); err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					mapStoreError(w, err)
+				} else {
+					writeError(w, 400, err.Error())
+				}
 				return
 			}
 		}

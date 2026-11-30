@@ -165,6 +165,14 @@ principals; Assistant, Owner and Admin retain access to that field.
 From — the primary `address` or one of `aliases`; `""` clears it to the primary.
 An invalid value is rejected. The response includes `default_sender` when set.
 
+`reply_to` (optional, one address or an array of at most 5; `""` or `[]` clears it)
+is the inbox's default Reply-To. A send, reply, forward or new draft that names no
+`reply_to` of its own gets it; an explicit `reply_to` on the call replaces it, and
+there is no way to send without it other than clearing the setting. It is copied
+into a draft when the draft is saved, so a draft awaiting approval is not changed by
+later edits to the default. Validation is the same as on send (parseable addresses
+only). The response includes `reply_to` when set.
+
 `alias_names` (optional) maps an alias address to its sender display name, e.g.
 `{"sales@example.com":"Acme Sales"}`. When present without `aliases`, the
 existing alias set is kept and only the names are applied; with `aliases`, the
@@ -2032,7 +2040,7 @@ Generated from `internal/apispec`; do not edit by hand.
 | GET | /v1/inboxes | List inboxes | read |
 | POST | /v1/inboxes | Create an inbox (Admin) | admin |
 | GET | /v1/inboxes/{id} | Get an inbox | read |
-| PATCH | /v1/inboxes/{id} | Update an inbox (display_name, enabled, allowed_senders, sender_restricted, approver_email, aliases, alias_names, default_sender, trash_retention_days, storage_quota_bytes, auto_mark_read_on_delivery, auto_trash_after_delivery_hours, delivery_trigger) | owner |
+| PATCH | /v1/inboxes/{id} | Update an inbox (display_name, enabled, allowed_senders, sender_restricted, approver_email, aliases, alias_names, default_sender, reply_to, trash_retention_days, storage_quota_bytes, auto_mark_read_on_delivery, auto_trash_after_delivery_hours, delivery_trigger) | owner |
 | DELETE | /v1/inboxes/{id} | Delete an inbox (Admin) | admin |
 | POST | /v1/inboxes/{id}/trash/empty | Empty an inbox's Trash (Assistant/Owner) | assistant |
 

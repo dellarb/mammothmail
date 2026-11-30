@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dellarb/mammothmail/internal/idgen"
+	"github.com/dellarb/mammothmail/internal/mailparse"
 	"github.com/dellarb/mammothmail/internal/model"
 )
 
@@ -565,7 +566,7 @@ func (s *Store) CreateInbox(ctx context.Context, accountID, domainID, localPart,
 // fullInboxSelectCols is the projection every full-inbox read shares. It uses
 // the domain name only for a domain inbox; a standalone inbox carries its own
 // address, so the domain join is a LEFT JOIN and d.name may be NULL.
-const fullInboxSelectCols = `i.id,i.account_id,i.kind,i.domain_id,i.local_part,COALESCE(d.name,''),i.address,i.display_name,i.enabled,i.allowed_senders_json,i.sender_restricted,i.require_authenticated,i.approver_email,i.default_sender,i.trash_retention_days,i.auto_mark_read_on_delivery,i.auto_trash_after_delivery_hours,i.delivery_trigger,i.created_at,i.storage_quota_bytes,i.storage_used_bytes,i.namespace,i.remote_host,i.remote_port,i.remote_username,i.remote_security,i.smtp_host,i.smtp_port,i.smtp_username,i.smtp_security,i.remote_configured,i.remote_sent_copy_enabled,i.remote_sent_copy_folder,i.remote_poll_seconds,i.remote_full_sync_minutes`
+const fullInboxSelectCols = `i.id,i.account_id,i.kind,i.domain_id,i.local_part,COALESCE(d.name,''),i.address,i.display_name,i.enabled,i.allowed_senders_json,i.sender_restricted,i.require_authenticated,i.approver_email,i.default_sender,i.trash_retention_days,i.auto_mark_read_on_delivery,i.auto_trash_after_delivery_hours,i.delivery_trigger,i.created_at,i.storage_quota_bytes,i.storage_used_bytes,i.namespace,i.remote_host,i.remote_port,i.remote_username,i.remote_security,i.smtp_host,i.smtp_port,i.smtp_username,i.smtp_security,i.remote_configured,i.remote_sent_copy_enabled,i.remote_sent_copy_folder,i.remote_poll_seconds,i.remote_full_sync_minutes,i.reply_to_json`
 
 // scanFullInbox reads one row projected by fullInboxSelectCols. It resolves the
 // address and remote description and never queries further tables. The
@@ -573,17 +574,18 @@ const fullInboxSelectCols = `i.id,i.account_id,i.kind,i.domain_id,i.local_part,C
 // straight into the model.
 func scanFullInbox(row interface{ Scan(...any) error }) (model.Inbox, error) {
 	var i model.Inbox
-	var domain, allowed, created, ns, rhost, ruser, rsec, shost, suser, ssec, sentCopyFolder string
+	var domain, allowed, created, ns, rhost, ruser, rsec, shost, suser, ssec, sentCopyFolder, replyTo string
 	var enabled, restricted, requireAuth, autoMarkRead, remoteConfigured, sentCopyEnabled int
 	var rport, sport int
 	var domainID sql.NullString
 	var trashRetention, autoTrashHours, storageQuota sql.NullInt64
 	var storageUsed int64
 	var remotePollSeconds, remoteFullSyncMinutes sql.NullInt64
-	if err := row.Scan(&i.ID, &i.AccountID, &i.Kind, &domainID, &i.LocalPart, &domain, &i.Address, &i.DisplayName, &enabled, &allowed, &restricted, &requireAuth, &i.ApproverEmail, &i.DefaultSender, &trashRetention, &autoMarkRead, &autoTrashHours, &i.DeliveryTrigger, &created, &storageQuota, &storageUsed, &ns, &rhost, &rport, &ruser, &rsec, &shost, &sport, &suser, &ssec, &remoteConfigured, &sentCopyEnabled, &sentCopyFolder, &remotePollSeconds, &remoteFullSyncMinutes); err != nil {
+	if err := row.Scan(&i.ID, &i.AccountID, &i.Kind, &domainID, &i.LocalPart, &domain, &i.Address, &i.DisplayName, &enabled, &allowed, &restricted, &requireAuth, &i.ApproverEmail, &i.DefaultSender, &trashRetention, &autoMarkRead, &autoTrashHours, &i.DeliveryTrigger, &created, &storageQuota, &storageUsed, &ns, &rhost, &rport, &ruser, &rsec, &shost, &sport, &suser, &ssec, &remoteConfigured, &sentCopyEnabled, &sentCopyFolder, &remotePollSeconds, &remoteFullSyncMinutes, &replyTo); err != nil {
 		return model.Inbox{}, err
 	}
 	i.DomainID = domainID.String
+	i.ReplyTo = decodeStrings(replyTo)
 	if i.Kind == model.InboxKindStandalone {
 		if i.Address == "" && domain != "" && i.LocalPart != "" {
 			i.Address = i.LocalPart + "@" + domain
@@ -1160,6 +1162,24 @@ func (s *Store) SetInboxDefaultSender(ctx context.Context, accountID, inboxID, a
 		return ErrNotFound
 	}
 	return tx.Commit()
+}
+
+// SetInboxReplyTo sets the inbox's default Reply-To list, which a send, reply,
+// forward or new draft with no Reply-To of its own takes. The list is validated
+// like a per-message one (mailparse.CleanReplyTo); an empty list clears it.
+func (s *Store) SetInboxReplyTo(ctx context.Context, accountID, inboxID string, replyTo []string) error {
+	clean, err := mailparse.CleanReplyTo(replyTo)
+	if err != nil {
+		return err
+	}
+	res, err := s.write.ExecContext(ctx, `UPDATE inboxes SET reply_to_json=? WHERE id=? AND account_id=?`, jsonString(clean), inboxID, accountID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // PurgeInbox permanently deletes an inbox and every row it owns, returning the

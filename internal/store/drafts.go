@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"github.com/dellarb/mammothmail/internal/idgen"
 	"github.com/dellarb/mammothmail/internal/limits"
@@ -28,6 +29,14 @@ func (s *Store) CreateDraft(ctx context.Context, p model.Principal, d model.Draf
 	}
 	if d.ReplyTo, err = mailparse.CleanReplyTo(d.ReplyTo); err != nil {
 		return model.Draft{}, err
+	}
+	// A draft that names no Reply-To takes the inbox default now, so the review
+	// page, approval email and fingerprint show what will actually be sent and
+	// a later change to the default never alters a draft already awaiting approval.
+	if len(d.ReplyTo) == 0 {
+		if d.ReplyTo, err = inboxDefaultReplyTo(ctx, tx, p.AccountID, d.InboxID); err != nil {
+			return model.Draft{}, err
+		}
 	}
 	id := idgen.New("drf")
 	now := nowText()
@@ -278,6 +287,14 @@ func (s *Store) UpdateDraft(ctx context.Context, p model.Principal, d model.Draf
 	if d.ReplyTo, err = mailparse.CleanReplyTo(d.ReplyTo); err != nil {
 		return model.Draft{}, err
 	}
+	// A draft that names no Reply-To takes the inbox default now, so the review
+	// page, approval email and fingerprint show what will actually be sent and
+	// a later change to the default never alters a draft already awaiting approval.
+	if len(d.ReplyTo) == 0 {
+		if d.ReplyTo, err = inboxDefaultReplyTo(ctx, tx, p.AccountID, d.InboxID); err != nil {
+			return model.Draft{}, err
+		}
+	}
 	status := model.DraftStatusDraft
 	// Attachments follow the draft when its inbox changes; the account total
 	// changes only by the body edit.
@@ -348,4 +365,22 @@ func (s *Store) DeleteDraftCascade(ctx context.Context, p model.Principal, id st
 		return nil, err
 	}
 	return paths, nil
+}
+
+// inboxDefaultReplyTo reads an inbox's default Reply-To list (never nil).
+func inboxDefaultReplyTo(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, accountID, inboxID string) ([]string, error) {
+	var raw string
+	if err := q.QueryRowContext(ctx, `SELECT reply_to_json FROM inboxes WHERE id=? AND account_id=?`, inboxID, accountID).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	list := decodeStrings(raw)
+	if list == nil {
+		list = []string{}
+	}
+	return list, nil
 }
