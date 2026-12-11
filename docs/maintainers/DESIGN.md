@@ -69,7 +69,9 @@ stylesheet in step.
   tabular numerals. Dense dashboard tables use `table.dense`. At ≤900 px the
   dashboard inbox list puts the name and address beside the status, counts and
   management controls in one compact row. The inbox settings dialog provides
-  connector and storage details. Activity rows stack, and other wide tables
+  connector and storage details. The Clients table uses 3 px vertical cell
+  padding and shows SMTP inbox and role details behind the settings gear.
+  Activity rows stack, and other wide tables
   scroll inside `.table-wrap`.
 - **Mailbox navigation:** On phones, the current folder or label opens the
   folder list beside Compose. The folder list is collapsed initially and opens

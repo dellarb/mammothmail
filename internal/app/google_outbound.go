@@ -16,6 +16,10 @@ type googleOutbound struct{}
 func (g googleOutbound) Name() string        { return "gmail" }
 func (g googleOutbound) Description() string { return "Connected Google inbox" }
 func (g googleOutbound) PreferRawMIME() bool { return true }
+
+// Gmail's raw send derives recipients from the submitted headers.
+func (g googleOutbound) SupportsEnvelopeBCC() bool { return false }
+
 func (g googleOutbound) Send(ctx context.Context, cfg map[string]any, msg transport.OutboundMessage) (transport.OutboundResult, error) {
 	t, _ := cfg["access_token"].(string)
 	client, bound := cfg["gmail_client"].(*gmail.Client)

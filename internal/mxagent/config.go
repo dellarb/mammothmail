@@ -6,6 +6,7 @@ package mxagent
 import (
 	"crypto/tls"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -60,26 +61,58 @@ type Config struct {
 	DNSTimeout      time.Duration
 }
 
+// maxDurationSeconds is the largest whole-seconds value that converts to a
+// time.Duration without overflowing an int64. Timeout env integers are
+// validated against it on the raw value, before conversion: a wrapped
+// product can land on a small positive duration and pass a <= 0 check on
+// the converted value.
+const maxDurationSeconds = math.MaxInt64 / int64(time.Second)
+
 func Load() (Config, error) {
+	// Strict parsing, as in internal/config: unset/empty keeps the default;
+	// an explicitly invalid value is an error naming the variable.
+	ev := envReader{}
+	readTimeoutSeconds := ev.intValue("MX_READ_TIMEOUT_SECONDS", 60)
+	writeTimeoutSeconds := ev.intValue("MX_WRITE_TIMEOUT_SECONDS", 60)
+	dataTimeoutSeconds := ev.intValue("MX_DATA_TIMEOUT_SECONDS", 300)
+	dnsTimeoutSeconds := ev.intValue("MX_DNS_TIMEOUT_SECONDS", 10)
+	if ev.err != nil {
+		return Config{}, ev.err
+	}
+	if readTimeoutSeconds < 1 || int64(readTimeoutSeconds) > maxDurationSeconds {
+		return Config{}, fmt.Errorf("MX_READ_TIMEOUT_SECONDS must be positive and must not overflow a duration")
+	}
+	if writeTimeoutSeconds < 1 || int64(writeTimeoutSeconds) > maxDurationSeconds {
+		return Config{}, fmt.Errorf("MX_WRITE_TIMEOUT_SECONDS must be positive and must not overflow a duration")
+	}
+	if dataTimeoutSeconds < 1 || int64(dataTimeoutSeconds) > maxDurationSeconds {
+		return Config{}, fmt.Errorf("MX_DATA_TIMEOUT_SECONDS must be positive and must not overflow a duration")
+	}
+	if dnsTimeoutSeconds < 1 || int64(dnsTimeoutSeconds) > maxDurationSeconds {
+		return Config{}, fmt.Errorf("MX_DNS_TIMEOUT_SECONDS must be positive and must not overflow a duration")
+	}
 	cfg := Config{
 		Hostname:        env("MX_HOSTNAME", "localhost"),
 		ListenAddr:      env("MX_LISTEN_ADDR", ":2525"),
 		HealthAddr:      env("MX_HEALTH_ADDR", ""),
 		TLSCertFile:     strings.TrimSpace(os.Getenv("MX_TLS_CERT")),
 		TLSKeyFile:      strings.TrimSpace(os.Getenv("MX_TLS_KEY")),
-		RequireTLS:      envBool("MX_REQUIRE_TLS", false),
-		VerifySPF:       envBool("MX_VERIFY_SPF", true),
-		VerifyDKIM:      envBool("MX_VERIFY_DKIM", true),
-		VerifyDMARC:     envBool("MX_VERIFY_DMARC", true),
+		RequireTLS:      ev.boolValue("MX_REQUIRE_TLS", false),
+		VerifySPF:       ev.boolValue("MX_VERIFY_SPF", true),
+		VerifyDKIM:      ev.boolValue("MX_VERIFY_DKIM", true),
+		VerifyDMARC:     ev.boolValue("MX_VERIFY_DMARC", true),
 		DNSResolver:     strings.TrimSpace(os.Getenv("MX_DNS_RESOLVER")),
-		MaxMessageBytes: envInt64("MX_MAX_MESSAGE_BYTES", 30<<20),
-		MaxStagingBytes: envInt64("MX_STAGING_BYTES", 256<<20),
-		MaxRecipients:   envInt("MX_MAX_RECIPIENTS", 100),
-		MaxConnections:  envInt("MX_MAX_CONNECTIONS", 256),
-		ReadTimeout:     time.Duration(envInt("MX_READ_TIMEOUT_SECONDS", 60)) * time.Second,
-		WriteTimeout:    time.Duration(envInt("MX_WRITE_TIMEOUT_SECONDS", 60)) * time.Second,
-		DataTimeout:     time.Duration(envInt("MX_DATA_TIMEOUT_SECONDS", 300)) * time.Second,
-		DNSTimeout:      time.Duration(envInt("MX_DNS_TIMEOUT_SECONDS", 10)) * time.Second,
+		MaxMessageBytes: ev.int64Value("MX_MAX_MESSAGE_BYTES", 30<<20),
+		MaxStagingBytes: ev.int64Value("MX_STAGING_BYTES", 256<<20),
+		MaxRecipients:   ev.intValue("MX_MAX_RECIPIENTS", 100),
+		MaxConnections:  ev.intValue("MX_MAX_CONNECTIONS", 256),
+		ReadTimeout:     time.Duration(readTimeoutSeconds) * time.Second,
+		WriteTimeout:    time.Duration(writeTimeoutSeconds) * time.Second,
+		DataTimeout:     time.Duration(dataTimeoutSeconds) * time.Second,
+		DNSTimeout:      time.Duration(dnsTimeoutSeconds) * time.Second,
+	}
+	if ev.err != nil {
+		return Config{}, ev.err
 	}
 	if cfg.MaxMessageBytes < 1<<20 {
 		return Config{}, fmt.Errorf("MX_MAX_MESSAGE_BYTES is too small")
@@ -105,24 +138,56 @@ func env(name, fallback string) string {
 	}
 	return fallback
 }
-func envBool(name string, fallback bool) bool {
+
+// envReader parses typed environment values strictly (see internal/config):
+// unset/empty keeps the fallback; explicitly invalid records an error naming
+// the variable instead of silently using the default.
+type envReader struct{ err error }
+
+func (r *envReader) boolValue(name string, fallback bool) bool {
+	if r.err != nil {
+		return fallback
+	}
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "":
+		return fallback
 	case "1", "true", "yes", "on":
 		return true
 	case "0", "false", "no", "off":
 		return false
 	}
+	r.err = fmt.Errorf("%s must be a boolean (1/0, true/false, yes/no, on/off), got %q", name, strings.TrimSpace(os.Getenv(name)))
 	return fallback
 }
-func envInt(name string, fallback int) int {
-	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv(name))); err == nil {
-		return v
+
+func (r *envReader) intValue(name string, fallback int) int {
+	if r.err != nil {
+		return fallback
 	}
-	return fallback
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		r.err = fmt.Errorf("%s must be an integer, got %q", name, raw)
+		return fallback
+	}
+	return v
 }
-func envInt64(name string, fallback int64) int64 {
-	if v, err := strconv.ParseInt(strings.TrimSpace(os.Getenv(name)), 10, 64); err == nil {
-		return v
+
+func (r *envReader) int64Value(name string, fallback int64) int64 {
+	if r.err != nil {
+		return fallback
 	}
-	return fallback
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		r.err = fmt.Errorf("%s must be an integer, got %q", name, raw)
+		return fallback
+	}
+	return v
 }

@@ -60,6 +60,17 @@ func actorIdentity(ctx context.Context, q rowQuerier, p model.Principal) (ActorI
 		}
 		return ActorIdentity{Label: name, APIKeyID: p.APIKeyID}, nil
 	}
+	if p.SMTPClientID != "" {
+		var name string
+		err := q.QueryRowContext(ctx, `SELECT c.name FROM smtp_clients c JOIN inboxes i ON i.id=c.inbox_id WHERE c.id=? AND i.account_id=?`, p.SMTPClientID, p.AccountID).Scan(&name)
+		if err != nil && err != sql.ErrNoRows {
+			return ActorIdentity{}, err
+		}
+		if name == "" {
+			name = p.SMTPClientID
+		}
+		return ActorIdentity{Label: name}, nil
+	}
 	if p.UserID != "" {
 		var email string
 		err := q.QueryRowContext(ctx, `SELECT email FROM users WHERE id=? AND account_id=?`, p.UserID, p.AccountID).Scan(&email)

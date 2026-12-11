@@ -140,8 +140,20 @@ func TestUIDraftApprovalFlow(t *testing.T) {
 	if err != nil || len(outbox) != 0 {
 		t.Fatalf("form send queued mail: %+v, %v", outbox, err)
 	}
-	// Approve via the UI.
-	rr = uiPost(t, h, cookie, "/ui/inboxes/"+box.ID+"/drafts/"+draft.ID+"/approve", "_csrf="+csrf)
+	// Tightening the allow list after submission blocks even a browser Owner.
+	on := true
+	if err := svc.Store.SetInboxRecipientPolicy(ctx, u.AccountID, box.ID, &[]string{}, &on, nil); err != nil {
+		t.Fatal(err)
+	}
+	approvePath := "/ui/inboxes/" + box.ID + "/drafts/" + draft.ID + "/approve"
+	rr = uiPost(t, h, cookie, approvePath, "_csrf="+csrf)
+	if rr.Code != 400 || !strings.Contains(rr.Body.String(), "recipient not allowed") {
+		t.Fatalf("off-list UI approve = %d %s", rr.Code, rr.Body.String())
+	}
+	if err := svc.Store.SetInboxRecipientPolicy(ctx, u.AccountID, box.ID, &draft.To, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	rr = uiPost(t, h, cookie, approvePath, "_csrf="+csrf)
 	if rr.Code != 303 {
 		t.Fatalf("ui approve = %d %s", rr.Code, rr.Body.String())
 	}

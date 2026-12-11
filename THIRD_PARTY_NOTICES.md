@@ -4,7 +4,7 @@ Mammoth Mail is licensed under the GNU Affero General Public License v3.0
 (see [LICENSE](LICENSE)). It bundles or links the following third-party
 components; their notices are reproduced as required.
 
-## github.com/dellarb/quollcall v0.1.0-rc2 (sdk and protocol packages)
+## github.com/dellarb/quollcall v0.1.0-rc3 (sdk and protocol packages)
 
 Opt-in telemetry and feedback client. Licence: MIT.
 
@@ -117,7 +117,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## golang.org/x/net v0.62.0
+## golang.org/x/net v0.63.0
 
 HTML tokenizer used by bluemonday, and the embedded Public Suffix List used by
 the MX edge (`internal/mxagent`) for DMARC organizational-domain alignment.
@@ -149,7 +149,7 @@ CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
-## golang.org/x/crypto v0.58.0
+## golang.org/x/crypto v0.60.0
 
 PBKDF2 key derivation (`golang.org/x/crypto/pbkdf2`) used by
 `internal/cryptox` to stretch a passphrase `APP_ENCRYPTION_KEY`. Licence:
@@ -181,7 +181,7 @@ CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
-## github.com/emersion/go-smtp v0.25.1
+## github.com/emersion/go-smtp v0.26.0
 
 SMTP server used by the unified MX receiver (`dialmx/cmd/receiver`, `internal/mxagent`).
 Licence: MIT.
@@ -237,7 +237,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-## github.com/emersion/go-msgauth v0.7.0
+## github.com/emersion/go-msgauth v0.7.1
 
 DKIM verification and DMARC/Authentication-Results record handling used by the
 MX edge. Licence: MIT.
@@ -291,7 +291,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-## github.com/emersion/go-imap/v2 v2.0.0-beta.8
+## github.com/emersion/go-imap/v2 v2.0.0-beta.9
 
 IMAP4rev2 client used by the optional remote IMAP adapter for standalone
 mailboxes (`internal/transport/imap`). Licence: MIT.
@@ -414,6 +414,51 @@ Copyright (c) 2011-2019 Canonical Ltd
 Licensed under the Apache License, Version 2.0 (the "License"); you may not use
 this file except in compliance with the License. You may obtain a copy of the
 License at http://www.apache.org/licenses/LICENSE-2.0
+
+## go.yaml.in/yaml/v3 v3.0.5
+
+YAML library present in the module graph (not linked into the server binary).
+Licence: MIT (ported libyaml files) and Apache-2.0.
+
+This project is covered by two different licenses: MIT and Apache.
+
+The following files were ported to Go from C files of libyaml, and thus are
+still covered by their original MIT license, with the additional copyright
+staring in 2011 when the project was ported over:
+
+    apic.go emitterc.go parserc.go readerc.go scannerc.go
+    writerc.go yamlh.go yamlprivateh.go
+
+Copyright (c) 2006-2010 Kirill Simonov
+Copyright (c) 2006-2011 Kirill Simonov
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE WARRANTIES OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+All the remaining project files are covered by the Apache license:
+
+Copyright (c) 2011-2019 Canonical Ltd
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this file except in compliance with the License. You may obtain a copy of the
+License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
 
 ## SQLite (libsqlite3)
 
@@ -539,7 +584,7 @@ Copyright (c) 2009,2014 Google Inc. All rights reserved.
 Licensed under the BSD-3-Clause licence; the full text is reproduced under
 github.com/go-webauthn/webauthn above.
 
-## golang.org/x/sys v0.49.0
+## golang.org/x/sys v0.50.0
 
 System-call and CPU feature support used indirectly by `golang.org/x/crypto/argon2`.
 Licence: BSD-3-Clause. Source: https://github.com/golang/sys/tree/v0.49.0

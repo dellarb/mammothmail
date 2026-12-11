@@ -604,3 +604,14 @@ transient scope/`LIST` shortfall or a generation flip.
   layer, not the model: the standalone UI warns before a plaintext binding is
   saved (on the create dialog and the connection-settings page), plain is never
   auto-selected, and a connector never downgrades at runtime.
+- **Submission does not validate local recipients.** Neither SMTP submission
+  nor the API send path checks that a recipient on an operated domain
+  resolves to a local inbox, alias, or catch-all (the inbound MX edge does
+  reject unknown local-parts at `RCPT TO`). All sends go out through the
+  domain's configured sending connector, and a domain registered here for
+  sending may be split-hosted, with its mailboxes elsewhere — so the
+  connector/provider remains the authority on recipient validity. Mail to an
+  address on an operated domain with no local inbox may therefore be
+  delivered externally or bounce at the provider/MX rather than being
+  refused at submission. This is accepted behaviour, not an oversight to
+  "fix" with a local existence check.

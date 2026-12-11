@@ -8,6 +8,33 @@ All notable changes to Mammoth Mail are documented here. This project follows
 
 ### Added
 
+- **Custom From names (opt-in per inbox).** An inbox can allow senders to
+  supply a per-message From display name: the inbox settings dialog gains an
+  **Allow custom From name** checkbox under Display name, and
+  `PATCH /v1/inboxes/{id}` accepts `allow_custom_from_name`. When on, the
+  send, reply, forward and draft endpoints accept `from_name`, and SMTP
+  submissions keep the display name already present in their From header.
+  When off (the default), a supplied name is ignored and the alias or inbox
+  display name is used, exactly as before. A name used while the flag is on
+  is capped at 128 characters with no control characters.
+
+- **SMTP submission.** Connect applications over port 587 without managing
+  certificates on trusted private networks. Authentication is always required,
+  with a dedicated inbox-scoped Owner or Assistant credential. STARTTLS is
+  available for encrypted connections and should be required on public or
+  untrusted networks. The compact Clients table lets admins use the gear menu
+  to see the inbox, update the role, or rotate the password.
+- **Send allow list.** An inbox's **Allow list** tab now has a **Sending**
+  section next to **Receiving**. When it is on, every message sent from the
+  inbox (web UI, API keys and connectors) may only go to listed addresses or
+  domain patterns; the inbox's own addresses and aliases always count. A send
+  to an unlisted address returns 403 `recipient_not_allowed` and names the
+  unlisted addresses. The list is Admin-only. Compose warns about unlisted
+  recipients before Send. New `PATCH /v1/inboxes/{id}` fields include
+  `allowed_recipients` and `recipient_restricted`.
+  The **Add inbox** dialog's **Allow list** tab carries the same **Sending**
+  section, so a new inbox can start fenced in. Opening the tab only moves the
+  cursor to an open list; the restriction switches change only when clicked.
 - **Opt-in telemetry and in-app feedback (QuollCall).** The system administrator
   can choose to share limited installation-wide statistics (configuration
   counts, send/sync counters and error categories, never content) from a
@@ -70,6 +97,88 @@ All notable changes to Mammoth Mail are documented here. This project follows
   Only the path is recorded, never the query string.
 
 ### Fixed
+
+- **Startup configuration fails fast on explicitly invalid values.** Boolean
+  and integer environment variables (core, MX edge and the standalone
+  receiver) that are set but unparseable now stop startup with an error naming
+  the variable and its supplied value, instead of silently falling back to a
+  default the operator did not intend (for example a mistyped
+  `ALLOW_PRIVATE_OUTBOUND=false` previously left the SSRF guard off).
+  Unset or empty variables keep their defaults unchanged. Negative session
+  TTLs, rate limits, quota and timeouts are refused; an explicit 0 keeps its
+  established meaning (throttle/quota/timeout disabled) and now logs a startup
+  warning. `FORCE_HTTPS=true` without `TRUSTED_PROXIES` is refused at startup
+  (it previously redirect-looped behind a TLS-terminating proxy).
+
+- **SMTP submission TLS requirement and timeout overflow.**
+  `SMTP_SUBMISSION_REQUIRE_TLS` now uses the same strict boolean parser, so
+  `yes`/`1` really do require TLS, an invalid spelling fails startup naming
+  the variable, and unset/empty keeps optional TLS. Duration-backed
+  timeout values in the core, MX edge and standalone receiver are
+  range-checked on the raw integer before conversion, so an absurd value
+  that would wrap a `time.Duration` into a small positive timeout is
+  refused instead of silently taking effect.
+
+- **The Postmark webhook memory cap follows `MAX_MESSAGE_BYTES`.** The inbound
+  JSON body cap is now 4x the configured message cap instead of a fixed
+  120MB, so lowering the message cap also lowers the per-request memory
+  bound. Identical at the 30MB default.
+
+- **The OpenClaw plugin refuses plaintext transport to a remote host.** The
+  Mammoth Mail base URL must be `https://` unless the host is literal loopback
+  (`127.0.0.1`, `::1` or `localhost`), so the relay bearer, inbound mail events
+  and outbound replies can no longer be downgraded to `ws://`. Setup URLs,
+  setup codes, config promotion and named accounts all pass the same check.
+  Published as `@mammothmail/openclaw` 0.1.1.
+
+- **OpenClaw plugin documentation rewritten.** The packaged plugin
+  README and the connector guide's OpenClaw section now separate a short
+  Quickstart from Advanced configuration, describe the plugin as beta, and
+  state the HTTPS base-URL rule and the inbox/OpenClaw sender-gate model.
+  The Add Client dialog carries the same beta wording and HTTPS rule, and
+  plugin version numbers are no longer stated in the UI or docs (the
+  development-route tarball is matched by glob), so they cannot drift from
+  the published package. Docs and copy only; no behaviour change.
+
+- **ClawHub install command corrected.** The printed install command
+  (connector guide, plugin README and the Add Client finish screen) now
+  includes `--accept-capabilities`, which current OpenClaw builds require
+  for non-interactive plugin installs; without it the documented command
+  was refused. Docs and copy only.
+
+- **OpenClaw setup failures now show their reason.** A refused one-time
+  setup code (invalid, expired or already used) previously surfaced only
+  OpenClaw's generic CLI failure; the plugin now reports the redemption
+  failure — including an unreachable server — through the setup validation
+  path the CLI displays.
+
+- **Recipient validation at submission documented.** Sends are not refused
+  at submission for an address on an operated domain that has no local
+  inbox: delivery follows the domain's sending connector, so split-hosted
+  domains deliver such mail externally and other domains bounce at the
+  provider or MX. Documented in the connector guide and the mailbox
+  behaviour notes. Docs only; no behaviour change.
+
+- Sends through connected Gmail refuse Bcc explicitly. If a queued message
+  containing Bcc resolves to Gmail at delivery time, it fails before contacting
+  the provider.
+- Inbox settings PATCH requests roll back all changes if any field fails.
+- The web draft editor preserves a stored custom From name when the sender
+  address stays the same and resolves the display name when switching aliases.
+- The source Compose example leaves the SMTP submission port unpublished on
+  the host by default. Apps on the Docker network can still connect on port 587.
+- Select all works after a live mailbox refresh, and an in-flight refresh
+  preserves a selection made while it was loading.
+- Assistant SMTP submissions retain the custom From name on drafts when the
+  inbox allows custom names.
+- **The Add client role matrix keeps every column on screen.** A long inbox
+  address, or a domain on the catch-all-sending inbox, could push the
+  None/Read/Assistant/Owner controls past the right edge of the dialog, leaving
+  them unreachable. The address now shrinks and wraps while the Domain send and
+  role controls keep their width, and the catch-all icon sits after the address
+  regardless of how the cell is laid out. Standalone-inbox rows also show their
+  address again: the cell is rendered empty and filled from a data attribute,
+  because the address is not valid text in a template action.
 
 - **Mobile inbox layout.** The dashboard shows one compact row per inbox and
   moves connector creation and inbox deletion into inbox settings. The mailbox
@@ -409,6 +518,17 @@ All notable changes to Mammoth Mail are documented here. This project follows
   still returns 409. See **D155** and `docs/API.md` §9.
 
 ### Changed
+
+- **The send allow list always blocks unlisted recipients.** Legacy
+  `recipient_violation: approve` settings and API writes now mean `block`.
+  Off-list sends return 403 `recipient_not_allowed` instead of 202
+  `held_for_approval`. Browser, API, and email approval all use the current
+  allow list when queueing a pending draft.
+- **API keys cannot approve their own send requests.** The requesting key
+  gets 403 `approval_needs_person` on `/approve` and pending `/send`. A
+  browser session established with that key also cannot approve the request.
+- **Only an Admin can set an inbox's approver email.** An inbox-owner API key
+  gets 403 `admin required` for `approver_email` on `PATCH /v1/inboxes/{id}`.
 
 - **OpenClaw connector builds use a separate host SDK.** The connector lockfile
   drops the full OpenClaw dependency tree. CI still builds and tests against a

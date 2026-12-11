@@ -95,24 +95,62 @@ export function isMammothMailAccountCurrent(params: {
   );
 }
 
-/** Normalizes an http(s) base URL, dropping trailing slashes. */
-export function normalizeBaseUrl(value: unknown): string {
+/**
+ * True for the literal loopback hosts a local development server runs on.
+ * Deliberately narrow: a private address or a name that resolves to one is not
+ * loopback, because plaintext transport is only ever a local convenience.
+ * Bracketed IPv6 hostnames are unwrapped before comparison.
+ */
+export function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[(.*)\]$/u, "$1").replace(/\.$/u, "");
+  return host === "localhost" || host === "127.0.0.1" || host === "::1";
+}
+
+export type BaseUrlCheck = {
+  // The normalized base URL, when it is acceptable; "" for absent, malformed or refused.
+  url: string;
+  // Why a well-formed URL was refused; "" when url is set or the value never parsed.
+  refusal: string;
+};
+
+export const INSECURE_BASE_URL_REFUSAL =
+  "Mammoth Mail base URL must use https:// for any remote host; http:// is only allowed for loopback development (127.0.0.1, [::1] or localhost)";
+
+/**
+ * Normalizes an http(s) base URL, dropping trailing slashes, and reports why a
+ * well-formed but insecure one was refused.
+ *
+ * Secure transport is enforced here so every caller inherits it: the relay
+ * bearer, inbound mail events and outbound replies all travel over the URL this
+ * function returns, and plaintext over anything but loopback is refused.
+ * `url` is "" for an absent, malformed or refused value; `refusal` is only set
+ * for the refused case, so a caller can name the requirement.
+ */
+export function checkBaseUrl(value: unknown): BaseUrlCheck {
   const raw = normalizeOptionalString(value);
   if (!raw) {
-    return "";
+    return { url: "", refusal: "" };
   }
   try {
     const parsed = new URL(raw);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return "";
+      return { url: "", refusal: "" };
     }
     if (parsed.username || parsed.password || parsed.search || parsed.hash) {
-      return "";
+      return { url: "", refusal: "" };
     }
-    return (parsed.origin + parsed.pathname).replace(/\/+$/, "");
+    if (parsed.protocol === "http:" && !isLoopbackHost(parsed.hostname)) {
+      return { url: "", refusal: INSECURE_BASE_URL_REFUSAL };
+    }
+    return { url: (parsed.origin + parsed.pathname).replace(/\/+$/, ""), refusal: "" };
   } catch {
-    return "";
+    return { url: "", refusal: "" };
   }
+}
+
+/** Normalizes an http(s) base URL, dropping trailing slashes; "" when refused. */
+export function normalizeBaseUrl(value: unknown): string {
+  return checkBaseUrl(value).url;
 }
 
 function normalizeAllowFrom(value: unknown): string[] {

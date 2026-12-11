@@ -1047,6 +1047,9 @@ func (s *Store) IdempotencyReserve(ctx context.Context, accountID, key, inboxID,
 		if status == "done" {
 			return false, mid, nil
 		}
+		if status == "held" {
+			return false, "", &IdempotentHeldError{DraftID: mid}
+		}
 		// Another request is in flight.
 		return false, "", ErrConflict
 	}
@@ -1061,6 +1064,14 @@ func (s *Store) IdempotencyReserve(ctx context.Context, accountID, key, inboxID,
 	}
 	return true, "", nil
 }
+
+// IdempotentHeldError is the result for a reservation made when the inbox's
+// send allow list could hold a send for approval.
+type IdempotentHeldError struct {
+	DraftID string
+}
+
+func (e *IdempotentHeldError) Error() string { return "send already held for approval" }
 
 // IdempotencyRelease clears a pending reservation so a failed send can be
 // retried with the same key.

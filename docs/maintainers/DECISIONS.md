@@ -6870,3 +6870,119 @@ Dependabot tracks the dependencies in the connector lockfile. The production
 CI audit checks the plugin's own production dependencies. OpenClaw and its
 bundled npm dependencies need security updates in the build and host
 environments.
+
+
+## D168 — The send allow list blocks unlisted recipients (2026-12-06)
+
+An inbox with a send allow list refuses messages with any unlisted To, Cc or
+Bcc address. The earlier hold mode duplicated draft approval and allowed an
+approval to bypass a recipient restriction. Existing settings and API writes
+using `recipient_violation: approve` now behave as `block`.
+
+The shared send path checks final recipients against the current list before
+enqueueing, including for pending drafts submitted before this change and for
+both browser and email decisions. Refused draft requests return
+`403 recipient_not_allowed` through the API. A refused decision leaves a
+pending draft in place for cancellation or for a fresh decision after an Admin
+updates the list. Normal draft approval still authorizes drafts whose
+recipients pass the list. Previously queued messages follow the existing
+outbox delivery contract.
+
+
+## D169 — API keys cannot approve their own send requests (2026-12-06)
+
+A pending send request created by an API key requires a different decision
+actor. The shared draft approval path compares the stored requesting key ID
+with the current principal's key ID, including on browser sessions established
+with that key. The API returns `403 approval_needs_person` through both
+`/approve` and `/send` when `/send` would approve a pending draft.
+
+A different Owner credential or the existing email approval path can still
+approve a request. Approved sends continue to use the recipient allow list
+from D168. Direct sends use their existing Owner authorization and recipient
+rules.
+
+## D170 — SMTP submission uses the existing send and draft workflows (2026-12-07)
+
+A submission listener in the core process accepts mail from SMTP applications
+on port 587 by default and can be disabled. TLS is optional to support trusted
+private-network deployments without certificate management. Plaintext auth is
+limited by the observed peer address; network restrictions remain an operator
+responsibility, particularly behind NAT and proxies. STARTTLS can be enabled and
+required for untrusted networks. Each credential has one inbox and an Owner or
+Assistant role.
+The additive credential table stores a hash of a generated password, and
+SMTP authentication checks it independently of REST and browser credentials.
+
+The listener validates the envelope and decodes supported MIME into existing
+application fields. Owner submissions use the API send service. Assistant
+submissions use draft creation and the configured send-request workflow.
+SMTP success follows durable handoff. Outbound adapters and the worker
+continue to deliver accepted messages through their existing interfaces.
+
+## D171 — Per-inbox opt-in for custom From display names (migration 010)
+
+**Decision:** An inbox may opt in (`allow_custom_from_name`, default off) to
+per-message From display names. When on, a send, reply, forward or draft may
+supply `from_name`, and an SMTP submission's From header name passes through;
+the supplied name replaces the alias/inbox display name for that message
+only. When off, a supplied name is silently ignored and the resolved name is
+used — the behaviour before this decision — so existing SMTP clients that
+always send their configured name never break. A supplied name, when
+honoured, must be at most 128 characters with no control characters
+(commas are allowed; net/mail quotes them). Ignoring-while-off is not an
+error; an invalid name while on is rejected (400 on the API, 554 on SMTP).
+The flag is evaluated when a name is ingested (send call, SMTP DATA, draft
+save): a draft stores the name it was gated with, frozen into the approval
+fingerprint, so turning the flag off later does not rewrite a draft already
+awaiting approval. The inbox settings dialog carries an "Allow custom From
+name" checkbox under Display name, and `PATCH /v1/inboxes/{id}` accepts
+`allow_custom_from_name` at the same Owner level as `display_name`.
+
+**Reason:** D034 made the display name purely a property of the sending
+identity. Operators running shared or role inboxes through API/SMTP clients
+need the per-message variance that mainstream clients (Outlook lambdas,
+transactional senders) emit by default, without renaming the inbox or
+minting an alias per name. Keeping it opt-in per inbox preserves D034's
+default guarantee — nobody can present an arbitrary name from an inbox that
+did not ask for it — while the fingerprint/approval machinery already in
+place freezes and shows the exact name that will be sent. This partially
+supersedes D034's "property of the sending identity" rule; D034's alias
+names, fallback order and operator control otherwise stand.
+
+**Complexity:** Qualitative. Adds migration 010
+(`inboxes.allow_custom_from_name`, default 0), ingestion gates in the send
+path and draft store, `from_name` on the send/reply/forward/draft-write
+request bodies, SMTP header-name passthrough, the settings checkbox, and
+tests at the store, app, HTTP, SMTP-wire and schema-lineage levels. No new
+dependency or runtime service; transports already consumed the stored name.
+
+## D172 — QuollCall telemetry dependency approved (2026-12-10)
+
+**Requirement:** The opt-in QuollCall telemetry and in-app feedback client
+(`internal/telemetry`) was working software before it had a decision record:
+the dependency entered `go.mod` with the telemetry feature but no entry here
+and no line in the approved-dependency list, so later reviewers could not
+tell whether it had ever been approved, and its version drifted unnoticed in
+`THIRD_PARTY_NOTICES.md`.
+
+**Decision:** `github.com/dellarb/quollcall` is an approved dependency (MIT;
+sdk and protocol packages; exact version in `go.mod`). It is used only by
+`internal/telemetry`: opt-in by recorded consent (undecided installs do no
+network, identity or metric work), no message content, and a bad
+configuration disables telemetry without blocking startup (see
+`docs/TELEMETRY.md` for the payload contract). Approval is recorded here and
+in the AGENTS.md approved list. The same pass lists the other direct
+requires that lacked entries — `golang.org/x/crypto` and
+`golang.org/x/net` (already recorded as promoted under D035) and
+`github.com/emersion/go-sasl` (part of the D031 go-smtp dependency set, now
+used directly by SMTP submission) — and adds a unit test pinning
+`THIRD_PARTY_NOTICES.md` headings to the exact `go.mod` versions so licence
+notices cannot silently strand on a previous release again.
+
+**Reason:** The dependency is already shipped, opt-in and content-free; the
+risk being retired is governance drift (unrecorded approval, stale licence
+text), not the client itself. Recording it closes the gap without touching
+behaviour.
+
+**Complexity:** Qualitative. Docs and one pinning test; no runtime change.

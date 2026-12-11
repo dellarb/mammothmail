@@ -1,6 +1,6 @@
 {
   "name": "@mammothmail/openclaw",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Mammoth Mail email connector for OpenClaw",
   "type": "module",
   "main": "./dist/index.js",
@@ -20,7 +20,7 @@
     "test": "node --test dist/**/*.test.js"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "ajv": "8.20.0",
     "typescript": "^7.0.2"
   },

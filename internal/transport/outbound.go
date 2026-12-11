@@ -79,6 +79,13 @@ func MaxEnvelopeRecipients(t OutboundTransport) int {
 	return 0
 }
 
+// SupportsEnvelopeBCC reports whether the adapter can deliver blind recipients
+// that are omitted from the stored MIME headers.
+func SupportsEnvelopeBCC(t OutboundTransport) bool {
+	capability, ok := t.(interface{ SupportsEnvelopeBCC() bool })
+	return !ok || capability.SupportsEnvelopeBCC()
+}
+
 func DecodeOutboundConfig(in map[string]any, out any) error {
 	b, err := json.Marshal(in)
 	if err != nil {

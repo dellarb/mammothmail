@@ -207,3 +207,95 @@ func TestAPIInboxCreateAcceptsLocalpartSpelling(t *testing.T) {
 		t.Fatalf("localpart alias %d %s", rr.Code, rr.Body.String())
 	}
 }
+
+// TestAPICustomFromName covers the per-inbox custom From name opt-in over the
+// API: ignored while the flag is off, honoured on draft writes and direct
+// sends while it is on, clearable by an explicit empty patch, and rejected
+// when invalid while on.
+func TestAPICustomFromName(t *testing.T) {
+	t.Parallel()
+	svc, h, u, _, box := httpFixture(t)
+	ctx := context.Background()
+	_, ownerKey, err := svc.Store.CreateAPIKey(ctx, u.AccountID, "owner", true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Flag off: from_name on create is ignored; the resolved inbox name stands.
+	rr := apiDo(h, "POST", "/v1/drafts", ownerKey, draftPayload(box.ID, map[string]any{"from_name": "Alerts Bot"}))
+	if rr.Code != 201 {
+		t.Fatalf("create draft %d %s", rr.Code, rr.Body.String())
+	}
+	var d model.Draft
+	if err := json.Unmarshal(rr.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.FromName != "Hermes" {
+		t.Fatalf("flag off: draft from_name %q, want Hermes", d.FromName)
+	}
+
+	// Turning the flag on through the inbox patch.
+	rr = apiDo(h, "PATCH", "/v1/inboxes/"+box.ID, ownerKey, `{"allow_custom_from_name":true}`)
+	if rr.Code != 200 {
+		t.Fatalf("patch inbox %d %s", rr.Code, rr.Body.String())
+	}
+	var patched model.Inbox
+	if err := json.Unmarshal(rr.Body.Bytes(), &patched); err != nil {
+		t.Fatal(err)
+	}
+	if !patched.AllowCustomFromName {
+		t.Fatalf("patch inbox did not set allow_custom_from_name: %s", rr.Body.String())
+	}
+
+	// Draft patch honours from_name; an explicit empty clears it back.
+	rr = apiDo(h, "PATCH", "/v1/drafts/"+d.ID, ownerKey, `{"from_name":"Alerts Bot"}`)
+	if rr.Code != 200 {
+		t.Fatalf("patch draft %d %s", rr.Code, rr.Body.String())
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.FromName != "Alerts Bot" {
+		t.Fatalf("flag on: draft from_name %q, want Alerts Bot", d.FromName)
+	}
+	rr = apiDo(h, "PATCH", "/v1/drafts/"+d.ID, ownerKey, `{"from_name":""}`)
+	if rr.Code != 200 {
+		t.Fatalf("clear draft name %d %s", rr.Code, rr.Body.String())
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.FromName != "Hermes" {
+		t.Fatalf("cleared draft from_name %q, want Hermes", d.FromName)
+	}
+	if rr = apiDo(h, "PATCH", "/v1/drafts/"+d.ID, ownerKey, `{"from_name":"Alerts Bot"}`); rr.Code != 200 {
+		t.Fatalf("re-patch draft %d %s", rr.Code, rr.Body.String())
+	}
+
+	// Sending the draft carries the custom name onto the wire message.
+	rr = apiDo(h, "POST", "/v1/drafts/"+d.ID+"/send", ownerKey, "")
+	msg := assertSendResponse(t, rr, true)
+	if msg.From.Name != "Alerts Bot" {
+		t.Fatalf("draft send from_name %q, want Alerts Bot", msg.From.Name)
+	}
+
+	// Direct sends honour from_name while on and reject an invalid one.
+	rr = apiDo(h, "POST", "/v1/send", ownerKey, `{"inbox_id":"`+box.ID+`","from_name":"Direct Bot","to":"friend@example.net","subject":"Hi","text":"hello"}`)
+	msg = assertSendResponse(t, rr, true)
+	if msg.From.Name != "Direct Bot" {
+		t.Fatalf("direct send from_name %q, want Direct Bot", msg.From.Name)
+	}
+	rr = apiDo(h, "POST", "/v1/send", ownerKey, "{\"inbox_id\":\""+box.ID+"\",\"from_name\":\"Bad\\rName\",\"to\":\"friend@example.net\",\"subject\":\"Hi\",\"text\":\"hello\"}")
+	if rr.Code != 400 {
+		t.Fatalf("invalid from_name %d %s, want 400", rr.Code, rr.Body.String())
+	}
+
+	// Flag back off: a supplied name is ignored again, without failing.
+	if rr = apiDo(h, "PATCH", "/v1/inboxes/"+box.ID, ownerKey, `{"allow_custom_from_name":false}`); rr.Code != 200 {
+		t.Fatalf("patch inbox off %d %s", rr.Code, rr.Body.String())
+	}
+	rr = apiDo(h, "POST", "/v1/send", ownerKey, `{"inbox_id":"`+box.ID+`","from_name":"Direct Bot","to":"friend@example.net","subject":"Hi","text":"hello"}`)
+	msg = assertSendResponse(t, rr, true)
+	if msg.From.Name != "Hermes" {
+		t.Fatalf("flag off again: from_name %q, want Hermes", msg.From.Name)
+	}
+}

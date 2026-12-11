@@ -145,7 +145,10 @@ Aliases are also sendable identities: a send or reply may choose the primary or
 any alias as its From address, and the outbound provider is resolved from the
 chosen address's own domain (`messages.sending_domain_id`, falling back to the
 inbox domain). A per-inbox `default_sender` preselects it, and each alias may
-carry its own sender display name (falling back to the inbox name). Managed
+carry its own sender display name (falling back to the inbox name). An inbox
+may also opt in to per-message names (`allow_custom_from_name`, D171): a
+supplied `from_name` then replaces the resolved name for that message,
+whether it arrived via the API, a draft, or an SMTP submission. Managed
 aliases belong to **domain** inboxes; a standalone inbox has no managed aliases
 and sends only as its own connected address.
 

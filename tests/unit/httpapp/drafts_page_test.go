@@ -311,3 +311,47 @@ func hiddenValue(t *testing.T, body, name string) string {
 	}
 	return rest[:j]
 }
+
+func TestDraftEditorKeepsNameOnlyForSameSender(t *testing.T) {
+	t.Parallel()
+	svc, h, user, domain, box := httpFixture(t)
+	ctx := t.Context()
+	owner := model.Principal{AccountID: user.AccountID, Admin: true}
+	alias := "sales@" + domain.Name
+	if err := svc.Store.SetInboxAliases(ctx, owner, box.ID, []store.AliasInput{{DomainID: domain.ID, LocalPart: "sales", DisplayName: "Sales"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Store.SetInboxAllowCustomFromName(ctx, user.AccountID, box.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	cookie, csrf := uiSession(t, svc, user.ID)
+	for _, action := range []string{"draft", "send"} {
+		for _, tc := range []struct{ sender, name string }{{box.Address, "Report Desk"}, {alias, "Sales"}} {
+			d, err := svc.Store.CreateDraft(ctx, owner, model.Draft{
+				InboxID: box.ID, FromName: "Report Desk", To: []string{"other@example.net"}, Subject: "Report", Text: "Body",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := "/ui/inboxes/" + box.ID + "/drafts/" + d.ID + "/save"
+			rr := uiPostMultipart(t, h, cookie, path, map[string]string{
+				"_csrf": csrf, "action": action, "sender": tc.sender,
+				"to": "other@example.net", "subject": d.ID, "text": "Body",
+			})
+			if rr.Code != http.StatusSeeOther {
+				t.Fatalf("%s with %s: HTTP %d", action, tc.sender, rr.Code)
+			}
+			if action == "draft" {
+				saved, err := svc.Store.GetDraft(ctx, owner, d.ID)
+				if err != nil || saved.FromAddress != tc.sender || saved.FromName != tc.name {
+					t.Fatalf("saved From = %q <%s>, %v", saved.FromName, saved.FromAddress, err)
+				}
+			} else {
+				rows, err := svc.Store.ListOutbox(ctx, owner, box.ID, 10)
+				if err != nil || len(rows) == 0 || rows[0].Subject != d.ID || rows[0].From.Address != tc.sender || rows[0].From.Name != tc.name {
+					t.Fatalf("queued From: %+v, %v", rows, err)
+				}
+			}
+		}
+	}
+}

@@ -245,7 +245,18 @@ func TestExternalApprovalApproveByEmail(t *testing.T) {
 	token := approvalToken(t, svc, u.AccountID, box.ID)
 
 	body := "[GH-FEEDBACK-BEGIN]\r\n\r\n\r\n[GH-FEEDBACK-END]\r\n"
-	req := mgControlRequest(t, testMailgunKey, "ctl-1", box.Address, "Ben <"+approverAddress+">", "[GH-APPROVE:"+token+"]", body)
+	setRecipientPolicy(t, svc, u.AccountID, box.ID, nil, model.RecipientViolationBlock)
+	req := mgControlRequest(t, testMailgunKey, "ctl-blocked", box.Address, "Ben <"+approverAddress+">", "[GH-APPROVE:"+token+"]", body)
+	if _, _, err := svc.IngestInbound(ctx, "mailgun", req); !errors.Is(err, transport.ErrInboundIgnored) {
+		t.Fatalf("blocked approval should be acknowledged: %v", err)
+	}
+	pending, err := svc.Store.GetSendRequestByDraft(ctx, asst, d.ID)
+	if err != nil || pending.Status != model.SendRequestPending || pending.MessageID != "" {
+		t.Fatalf("off-list email decision changed request: %+v, %v", pending, err)
+	}
+
+	setRecipientPolicy(t, svc, u.AccountID, box.ID, d.To, model.RecipientViolationBlock)
+	req = mgControlRequest(t, testMailgunKey, "ctl-1", box.Address, "Ben <"+approverAddress+">", "[GH-APPROVE:"+token+"]", body)
 	msg, dup, err := svc.IngestInbound(ctx, "mailgun", req)
 	if !errors.Is(err, transport.ErrInboundIgnored) {
 		t.Fatalf("control ingest err=%v msg=%+v dup=%v", err, msg, dup)
@@ -286,8 +297,15 @@ func TestExternalApprovalApproveByEmail(t *testing.T) {
 		t.Fatalf("control mail became inbox content: %+v", inbound)
 	}
 	controls, err := svc.Store.ListControlMessages(ctx, u.AccountID, box.ID, 10)
-	if err != nil || len(controls) != 1 || controls[0].Outcome != "approved" {
+	if err != nil || len(controls) != 2 {
 		t.Fatalf("control records %+v err=%v", controls, err)
+	}
+	outcomes := make(map[string]string)
+	for _, control := range controls {
+		outcomes[control.Outcome] = control.Reason
+	}
+	if _, approved := outcomes["approved"]; !approved || !strings.Contains(outcomes["error"], "recipient not allowed") {
+		t.Fatalf("unexpected control outcomes: %v", outcomes)
 	}
 }
 

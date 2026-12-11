@@ -566,7 +566,7 @@ func (s *Store) CreateInbox(ctx context.Context, accountID, domainID, localPart,
 // fullInboxSelectCols is the projection every full-inbox read shares. It uses
 // the domain name only for a domain inbox; a standalone inbox carries its own
 // address, so the domain join is a LEFT JOIN and d.name may be NULL.
-const fullInboxSelectCols = `i.id,i.account_id,i.kind,i.domain_id,i.local_part,COALESCE(d.name,''),i.address,i.display_name,i.enabled,i.allowed_senders_json,i.sender_restricted,i.require_authenticated,i.approver_email,i.default_sender,i.trash_retention_days,i.auto_mark_read_on_delivery,i.auto_trash_after_delivery_hours,i.delivery_trigger,i.created_at,i.storage_quota_bytes,i.storage_used_bytes,i.namespace,i.remote_host,i.remote_port,i.remote_username,i.remote_security,i.smtp_host,i.smtp_port,i.smtp_username,i.smtp_security,i.remote_configured,i.remote_sent_copy_enabled,i.remote_sent_copy_folder,i.remote_poll_seconds,i.remote_full_sync_minutes,i.reply_to_json`
+const fullInboxSelectCols = `i.id,i.account_id,i.kind,i.domain_id,i.local_part,COALESCE(d.name,''),i.address,i.display_name,i.enabled,i.allowed_senders_json,i.sender_restricted,i.require_authenticated,i.approver_email,i.default_sender,i.trash_retention_days,i.auto_mark_read_on_delivery,i.auto_trash_after_delivery_hours,i.delivery_trigger,i.created_at,i.storage_quota_bytes,i.storage_used_bytes,i.namespace,i.remote_host,i.remote_port,i.remote_username,i.remote_security,i.smtp_host,i.smtp_port,i.smtp_username,i.smtp_security,i.remote_configured,i.remote_sent_copy_enabled,i.remote_sent_copy_folder,i.remote_poll_seconds,i.remote_full_sync_minutes,i.reply_to_json,i.allowed_recipients_json,i.recipient_restricted,i.recipient_violation,i.allow_custom_from_name`
 
 // scanFullInbox reads one row projected by fullInboxSelectCols. It resolves the
 // address and remote description and never queries further tables. The
@@ -574,14 +574,14 @@ const fullInboxSelectCols = `i.id,i.account_id,i.kind,i.domain_id,i.local_part,C
 // straight into the model.
 func scanFullInbox(row interface{ Scan(...any) error }) (model.Inbox, error) {
 	var i model.Inbox
-	var domain, allowed, created, ns, rhost, ruser, rsec, shost, suser, ssec, sentCopyFolder, replyTo string
-	var enabled, restricted, requireAuth, autoMarkRead, remoteConfigured, sentCopyEnabled int
+	var domain, allowed, created, ns, rhost, ruser, rsec, shost, suser, ssec, sentCopyFolder, replyTo, allowedRecipients string
+	var enabled, restricted, requireAuth, autoMarkRead, remoteConfigured, sentCopyEnabled, recipientRestricted, allowCustomFromName int
 	var rport, sport int
 	var domainID sql.NullString
 	var trashRetention, autoTrashHours, storageQuota sql.NullInt64
 	var storageUsed int64
 	var remotePollSeconds, remoteFullSyncMinutes sql.NullInt64
-	if err := row.Scan(&i.ID, &i.AccountID, &i.Kind, &domainID, &i.LocalPart, &domain, &i.Address, &i.DisplayName, &enabled, &allowed, &restricted, &requireAuth, &i.ApproverEmail, &i.DefaultSender, &trashRetention, &autoMarkRead, &autoTrashHours, &i.DeliveryTrigger, &created, &storageQuota, &storageUsed, &ns, &rhost, &rport, &ruser, &rsec, &shost, &sport, &suser, &ssec, &remoteConfigured, &sentCopyEnabled, &sentCopyFolder, &remotePollSeconds, &remoteFullSyncMinutes, &replyTo); err != nil {
+	if err := row.Scan(&i.ID, &i.AccountID, &i.Kind, &domainID, &i.LocalPart, &domain, &i.Address, &i.DisplayName, &enabled, &allowed, &restricted, &requireAuth, &i.ApproverEmail, &i.DefaultSender, &trashRetention, &autoMarkRead, &autoTrashHours, &i.DeliveryTrigger, &created, &storageQuota, &storageUsed, &ns, &rhost, &rport, &ruser, &rsec, &shost, &sport, &suser, &ssec, &remoteConfigured, &sentCopyEnabled, &sentCopyFolder, &remotePollSeconds, &remoteFullSyncMinutes, &replyTo, &allowedRecipients, &recipientRestricted, &i.RecipientViolation, &allowCustomFromName); err != nil {
 		return model.Inbox{}, err
 	}
 	i.DomainID = domainID.String
@@ -596,6 +596,10 @@ func scanFullInbox(row interface{ Scan(...any) error }) (model.Inbox, error) {
 	i.Enabled = enabled != 0
 	i.AllowedSenders = decodeStrings(allowed)
 	i.SenderRestricted = restricted != 0
+	i.AllowedRecipients = decodeStrings(allowedRecipients)
+	i.RecipientRestricted = recipientRestricted != 0
+	i.AllowCustomFromName = allowCustomFromName != 0
+	i.RecipientViolation = model.RecipientViolationBlock
 	i.RequireAuthenticated = requireAuth != 0
 	i.AutoMarkReadOnDelivery = autoMarkRead != 0
 	i.Namespace = ns
@@ -727,7 +731,35 @@ func redactInbox(p model.Principal, i *model.Inbox) {
 		i.ApproverEmail = ""
 	}
 }
-func (s *Store) GetInboxInternal(ctx context.Context, accountID, id string) (model.Inbox, error) {
+
+// InboxSettings provides the same inbox settings operations on the normal
+// pools and on the transaction used for a multi-field edit.
+type InboxSettings struct {
+	read interface {
+		QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+		senderQueryer
+	}
+	write interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+		senderQueryer
+	}
+}
+
+// UpdateInboxSettings commits all changes in apply together. Use the supplied
+// settings for reads and writes so they see prior edits in the transaction.
+func (s *Store) UpdateInboxSettings(ctx context.Context, apply func(*InboxSettings) error) error {
+	tx, err := s.write.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := apply(&InboxSettings{read: tx, write: tx}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *InboxSettings) GetInboxInternal(ctx context.Context, accountID, id string) (model.Inbox, error) {
 	i, err := scanFullInbox(s.read.QueryRowContext(ctx, `SELECT `+fullInboxSelectCols+` FROM inboxes i LEFT JOIN domains d ON d.id=i.domain_id WHERE i.id=? AND i.account_id=?`, id, accountID))
 	if err == sql.ErrNoRows {
 		return i, ErrNotFound
@@ -760,7 +792,7 @@ func (s *Store) GetInboxInternal(ctx context.Context, accountID, id string) (mod
 	rows.Close()
 	return i, nil
 }
-func (s *Store) UpdateInbox(ctx context.Context, p model.Principal, id, display string, enabled *bool) error {
+func (s *InboxSettings) UpdateInbox(ctx context.Context, p model.Principal, id, display string, enabled *bool) error {
 	if !p.CanOwn(id) && !p.Admin {
 		return ErrForbidden
 	}
@@ -793,6 +825,20 @@ func (s *Store) UpgradeInboxDisplayName(ctx context.Context, accountID, id, disp
 	return err
 }
 
+// SetInboxAllowCustomFromName toggles whether senders may supply a
+// per-message From display name (from_name) for this inbox. When false, a
+// supplied name is ignored and the alias or inbox display name is used.
+func (s *InboxSettings) SetInboxAllowCustomFromName(ctx context.Context, accountID, inboxID string, allow bool) error {
+	res, err := s.write.ExecContext(ctx, `UPDATE inboxes SET allow_custom_from_name=? WHERE id=? AND account_id=?`, boolInt(allow), inboxID, accountID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) SetInboxDisplayName(ctx context.Context, accountID, id, display string) error {
 	res, err := s.write.ExecContext(ctx, `UPDATE inboxes SET display_name=? WHERE id=? AND account_id=?`, strings.TrimSpace(display), id, accountID)
 	if err != nil {
@@ -809,7 +855,7 @@ func (s *Store) SetInboxDisplayName(ctx context.Context, accountID, id, display 
 // clears the override so the inbox inherits its account's trash_retention_days;
 // 0 keeps this inbox's trashed mail until purged by hand; a positive value
 // purges after that many days.
-func (s *Store) SetInboxTrashRetention(ctx context.Context, accountID, inboxID string, days *int) error {
+func (s *InboxSettings) SetInboxTrashRetention(ctx context.Context, accountID, inboxID string, days *int) error {
 	if days != nil && *days < 0 {
 		return fmt.Errorf("trash retention must be zero or positive")
 	}
@@ -870,7 +916,7 @@ func (s *Store) SetInboxRemoteSync(ctx context.Context, accountID, inboxID strin
 // inbox; a positive value is the cap in bytes. A negative value is rejected.
 // The cap may be set below current usage: existing mail is untouched and new
 // writes are refused with ErrQuota until usage falls.
-func (s *Store) SetInboxStorageQuota(ctx context.Context, accountID, inboxID string, quota *int64) error {
+func (s *InboxSettings) SetInboxStorageQuota(ctx context.Context, accountID, inboxID string, quota *int64) error {
 	if quota != nil && *quota < 0 {
 		return fmt.Errorf("storage quota cannot be negative")
 	}
@@ -901,7 +947,7 @@ func (s *Store) InboxStorageUsed(ctx context.Context, accountID, inboxID string)
 
 // SetInboxAllowedSenders replaces an inbox's allowed-senders allowlist. An
 // empty list restores unrestricted delivery.
-func (s *Store) SetInboxAllowedSenders(ctx context.Context, accountID, inboxID string, senders []string) error {
+func (s *InboxSettings) SetInboxAllowedSenders(ctx context.Context, accountID, inboxID string, senders []string) error {
 	if senders == nil {
 		senders = []string{}
 	}
@@ -916,10 +962,45 @@ func (s *Store) SetInboxAllowedSenders(ctx context.Context, accountID, inboxID s
 	return nil
 }
 
+// SetInboxRecipientPolicy replaces an inbox's outbound recipient allow list
+// and its enforcement settings. Each nil argument leaves that part unchanged.
+func (s *InboxSettings) SetInboxRecipientPolicy(ctx context.Context, accountID, inboxID string, recipients *[]string, restricted *bool, violation *string) error {
+	sets := []string{}
+	args := []any{}
+	if recipients != nil {
+		list := *recipients
+		if list == nil {
+			list = []string{}
+		}
+		sets = append(sets, "allowed_recipients_json=?")
+		args = append(args, jsonString(list))
+	}
+	if restricted != nil {
+		sets = append(sets, "recipient_restricted=?")
+		args = append(args, boolInt(*restricted))
+	}
+	if violation != nil {
+		sets = append(sets, "recipient_violation=?")
+		args = append(args, model.RecipientViolationBlock)
+	}
+	if len(sets) == 0 {
+		return nil
+	}
+	args = append(args, inboxID, accountID)
+	res, err := s.write.ExecContext(ctx, `UPDATE inboxes SET `+strings.Join(sets, ",")+` WHERE id=? AND account_id=?`, args...)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // SetInboxSenderRestricted toggles whether an inbox enforces its
 // allowed-senders list. When false, any sender is accepted and the list is
 // ignored.
-func (s *Store) SetInboxSenderRestricted(ctx context.Context, accountID, inboxID string, restricted bool) error {
+func (s *InboxSettings) SetInboxSenderRestricted(ctx context.Context, accountID, inboxID string, restricted bool) error {
 	res, err := s.write.ExecContext(ctx, `UPDATE inboxes SET sender_restricted=? WHERE id=? AND account_id=?`, boolInt(restricted), inboxID, accountID)
 	if err != nil {
 		return err
@@ -933,7 +1014,7 @@ func (s *Store) SetInboxSenderRestricted(ctx context.Context, accountID, inboxID
 // SetInboxRequireAuthenticated toggles the MX-only authenticated-sender
 // requirement. It is only meaningful when the allow-list is enforced; it has no
 // effect on webhook providers, which carry no authentication evidence.
-func (s *Store) SetInboxRequireAuthenticated(ctx context.Context, accountID, inboxID string, require bool) error {
+func (s *InboxSettings) SetInboxRequireAuthenticated(ctx context.Context, accountID, inboxID string, require bool) error {
 	res, err := s.write.ExecContext(ctx, `UPDATE inboxes SET require_authenticated=? WHERE id=? AND account_id=?`, boolInt(require), inboxID, accountID)
 	if err != nil {
 		return err
@@ -947,7 +1028,7 @@ func (s *Store) SetInboxRequireAuthenticated(ctx context.Context, accountID, inb
 // SetInboxApprover replaces an inbox's external approver. An empty email clears
 // the approver. Outstanding send requests keep the approver they were created
 // with, so changing the inbox setting never invalidates a pending decision.
-func (s *Store) SetInboxApprover(ctx context.Context, accountID, inboxID, email string) error {
+func (s *InboxSettings) SetInboxApprover(ctx context.Context, accountID, inboxID, email string) error {
 	res, err := s.write.ExecContext(ctx, `UPDATE inboxes SET approver_email=? WHERE id=? AND account_id=?`, strings.ToLower(strings.TrimSpace(email)), inboxID, accountID)
 	if err != nil {
 		return err
@@ -987,6 +1068,31 @@ type AliasInput struct {
 
 // maxAliasDisplayName bounds an alias's sender display name.
 const maxAliasDisplayName = 128
+
+// maxCustomFromName bounds a caller-supplied From display name.
+const maxCustomFromName = 128
+
+// NormalizeCustomFromName trims and validates a caller-supplied From display
+// name: the from_name field on sends and drafts, or the display name on an
+// SMTP submission's From header. An empty value means "no custom name".
+// Control characters are rejected because they would corrupt the From
+// header. Commas are allowed (unlike alias names): net/mail quotes a display
+// name containing one, and real-world names carry them.
+func NormalizeCustomFromName(raw string) (string, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return "", nil
+	}
+	if len([]rune(v)) > maxCustomFromName {
+		return "", fmt.Errorf("from_name is too long")
+	}
+	for _, r := range v {
+		if r < 0x20 || r == 0x7f {
+			return "", fmt.Errorf("from_name contains control characters")
+		}
+	}
+	return v, nil
+}
 
 // NormalizeAliasDisplayName trims and validates an alias's sender display name.
 // An empty value clears it (falling back to the inbox name). Control characters
@@ -1038,23 +1144,24 @@ func (s *Store) ListInboxAliases(ctx context.Context, accountID string) (map[str
 // not shadow an existing mailbox on the same domain, and no two aliases may
 // share an address. A missing or foreign inbox is ErrNotFound.
 func (s *Store) SetInboxAliases(ctx context.Context, p model.Principal, inboxID string, aliases []AliasInput) error {
+	return s.UpdateInboxSettings(ctx, func(settings *InboxSettings) error {
+		return settings.SetInboxAliases(ctx, p, inboxID, aliases)
+	})
+}
+
+func (s *InboxSettings) SetInboxAliases(ctx context.Context, p model.Principal, inboxID string, aliases []AliasInput) error {
 	if !p.Admin {
 		return ErrForbidden
 	}
 	accountID := p.AccountID
-	tx, err := s.write.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 	var n int
-	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM inboxes WHERE id=? AND account_id=?`, inboxID, accountID).Scan(&n); err != nil {
+	if err := s.write.QueryRowContext(ctx, `SELECT count(*) FROM inboxes WHERE id=? AND account_id=?`, inboxID, accountID).Scan(&n); err != nil {
 		return err
 	}
 	if n == 0 {
 		return ErrNotFound
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM inbox_aliases WHERE account_id=? AND inbox_id=?`, accountID, inboxID); err != nil {
+	if _, err := s.write.ExecContext(ctx, `DELETE FROM inbox_aliases WHERE account_id=? AND inbox_id=?`, accountID, inboxID); err != nil {
 		return err
 	}
 	seen := map[string]bool{}
@@ -1064,12 +1171,12 @@ func (s *Store) SetInboxAliases(ctx context.Context, p model.Principal, inboxID 
 			return fmt.Errorf("invalid alias local part")
 		}
 		var domainName string
-		if err = tx.QueryRowContext(ctx, `SELECT name FROM domains WHERE id=? AND account_id=?`, in.DomainID, accountID).Scan(&domainName); err == sql.ErrNoRows {
+		if err := s.write.QueryRowContext(ctx, `SELECT name FROM domains WHERE id=? AND account_id=?`, in.DomainID, accountID).Scan(&domainName); err == sql.ErrNoRows {
 			return ErrForbidden
 		} else if err != nil {
 			return err
 		}
-		if _, err = mail.ParseAddress(local + "@" + domainName); err != nil {
+		if _, err := mail.ParseAddress(local + "@" + domainName); err != nil {
 			return fmt.Errorf("invalid alias address: %w", err)
 		}
 		key := in.DomainID + "\x00" + local
@@ -1078,13 +1185,13 @@ func (s *Store) SetInboxAliases(ctx context.Context, p model.Principal, inboxID 
 		}
 		seen[key] = true
 		var collision int
-		if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM inboxes WHERE domain_id=? AND local_part=?`, in.DomainID, local).Scan(&collision); err != nil {
+		if err := s.write.QueryRowContext(ctx, `SELECT count(*) FROM inboxes WHERE domain_id=? AND local_part=?`, in.DomainID, local).Scan(&collision); err != nil {
 			return err
 		}
 		if collision != 0 {
 			return fmt.Errorf("alias %s@%s is already a mailbox", local, domainName)
 		}
-		if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM inbox_aliases WHERE domain_id=? AND local_part=?`, in.DomainID, local).Scan(&collision); err != nil {
+		if err := s.write.QueryRowContext(ctx, `SELECT count(*) FROM inbox_aliases WHERE domain_id=? AND local_part=?`, in.DomainID, local).Scan(&collision); err != nil {
 			return err
 		}
 		if collision != 0 {
@@ -1097,30 +1204,30 @@ func (s *Store) SetInboxAliases(ctx context.Context, p model.Principal, inboxID 
 		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO inbox_aliases(id,account_id,domain_id,inbox_id,local_part,display_name,created_at) VALUES(?,?,?,?,?,?,?)`, idgen.New("al"), accountID, in.DomainID, inboxID, local, displayName, nowText()); err != nil {
+		if _, err := s.write.ExecContext(ctx, `INSERT INTO inbox_aliases(id,account_id,domain_id,inbox_id,local_part,display_name,created_at) VALUES(?,?,?,?,?,?,?)`, idgen.New("al"), accountID, in.DomainID, inboxID, local, displayName, nowText()); err != nil {
 			return err
 		}
 	}
 	// A default sender that is no longer the primary or a surviving alias is
 	// cleared, so replacing the alias set can never leave a stale send-from.
 	var currentDefault string
-	if err = tx.QueryRowContext(ctx, `SELECT default_sender FROM inboxes WHERE id=? AND account_id=?`, inboxID, accountID).Scan(&currentDefault); err != nil {
+	if err := s.write.QueryRowContext(ctx, `SELECT default_sender FROM inboxes WHERE id=? AND account_id=?`, inboxID, accountID).Scan(&currentDefault); err != nil {
 		return err
 	}
 	if currentDefault != "" {
 		// No key context here (alias management is a session/admin path), so a
 		// wildcard default sender cannot be validated and is cleared, which is
 		// the safe outcome.
-		if _, _, rerr := resolveSenderQuery(ctx, tx, accountID, inboxID, "", currentDefault); rerr != nil {
+		if _, _, rerr := resolveSenderQuery(ctx, s.write, accountID, inboxID, "", currentDefault); rerr != nil {
 			if !errors.Is(rerr, ErrForbidden) && !errors.Is(rerr, ErrNotFound) {
 				return rerr
 			}
-			if _, err = tx.ExecContext(ctx, `UPDATE inboxes SET default_sender='' WHERE id=? AND account_id=?`, inboxID, accountID); err != nil {
+			if _, err := s.write.ExecContext(ctx, `UPDATE inboxes SET default_sender='' WHERE id=? AND account_id=?`, inboxID, accountID); err != nil {
 				return err
 			}
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // senderQueryer is the row-read surface shared by the store's read pool and an
@@ -1142,32 +1249,33 @@ func resolveSenderQuery(ctx context.Context, q senderQueryer, accountID, inboxID
 // must be the inbox primary or one of its aliases; an empty value clears it
 // back to the primary.
 func (s *Store) SetInboxDefaultSender(ctx context.Context, accountID, inboxID, address string) error {
-	tx, err := s.write.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, _, err = resolveSenderQuery(ctx, tx, accountID, inboxID, "", address); err != nil {
+	return s.UpdateInboxSettings(ctx, func(settings *InboxSettings) error {
+		return settings.SetInboxDefaultSender(ctx, accountID, inboxID, address)
+	})
+}
+
+func (s *InboxSettings) SetInboxDefaultSender(ctx context.Context, accountID, inboxID, address string) error {
+	if _, _, err := resolveSenderQuery(ctx, s.write, accountID, inboxID, "", address); err != nil {
 		return err
 	}
 	value := ""
 	if strings.TrimSpace(address) != "" {
 		value = strings.ToLower(strings.TrimSpace(address))
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE inboxes SET default_sender=? WHERE id=? AND account_id=?`, value, inboxID, accountID)
+	res, err := s.write.ExecContext(ctx, `UPDATE inboxes SET default_sender=? WHERE id=? AND account_id=?`, value, inboxID, accountID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	return tx.Commit()
+	return nil
 }
 
 // SetInboxReplyTo sets the inbox's default Reply-To list, which a send, reply,
 // forward or new draft with no Reply-To of its own takes. The list is validated
 // like a per-message one (mailparse.CleanReplyTo); an empty list clears it.
-func (s *Store) SetInboxReplyTo(ctx context.Context, accountID, inboxID string, replyTo []string) error {
+func (s *InboxSettings) SetInboxReplyTo(ctx context.Context, accountID, inboxID string, replyTo []string) error {
 	clean, err := mailparse.CleanReplyTo(replyTo)
 	if err != nil {
 		return err

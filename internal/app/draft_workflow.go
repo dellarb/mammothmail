@@ -21,6 +21,9 @@ import (
 	"github.com/dellarb/mammothmail/internal/store"
 )
 
+// ErrApprovalNeedsPerson is returned when the requesting key attempts to approve its own draft.
+var ErrApprovalNeedsPerson = errors.New("the API key that requested this send cannot approve it; use a different owner credential or the approval email")
+
 // draftContentHash fingerprints the send-relevant content of a draft and its
 // attachments, including each attachment's byte hash. It is recorded when a
 // send is requested and re-checked when the send is authorized, so an approval
@@ -152,6 +155,9 @@ func (s *Service) RequestSend(ctx context.Context, p model.Principal, draftID st
 	}
 	settings, err := s.Store.GetInboxAuthoringSettingsInternal(ctx, p.AccountID, d.InboxID)
 	if err != nil {
+		return model.Draft{}, err
+	}
+	if err = checkRecipientPolicy(inbox, d.To, d.CC, d.BCC); err != nil {
 		return model.Draft{}, err
 	}
 	// A RemoteDraft inbox hands the draft off one-way. The explicit external flag
@@ -353,6 +359,10 @@ func (s *Service) ApproveDraft(ctx context.Context, p model.Principal, draftID, 
 	}
 	if r.Status != model.SendRequestPending {
 		return SendResult{}, store.ErrConflict
+	}
+	// Browser sessions established with an API key retain that key's ID.
+	if r.RequestedByAPIKeyID != "" && p.APIKeyID == r.RequestedByAPIKeyID {
+		return SendResult{}, ErrApprovalNeedsPerson
 	}
 	atts, err := s.Store.ListDraftAttachments(ctx, p, draftID)
 	if err != nil {

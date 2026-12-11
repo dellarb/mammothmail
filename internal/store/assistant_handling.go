@@ -19,7 +19,7 @@ var ErrHandoffUnsupported = errors.New("remote draft handoff is not available fo
 
 // inboxAuthoring reads the raw stored authoring mode and notify default of an
 // inbox, plus its kind.
-func (s *Store) inboxAuthoring(ctx context.Context, accountID, inboxID string) (kind, storedMode, notify string, err error) {
+func (s *InboxSettings) inboxAuthoring(ctx context.Context, accountID, inboxID string) (kind, storedMode, notify string, err error) {
 	err = s.read.QueryRowContext(ctx, `SELECT kind,authoring_mode,notify_default_address FROM inboxes WHERE id=? AND account_id=?`, inboxID, accountID).
 		Scan(&kind, &storedMode, &notify)
 	if err == sql.ErrNoRows {
@@ -51,11 +51,11 @@ func (s *Store) GetInboxAuthoringSettings(ctx context.Context, p model.Principal
 
 // GetInboxAuthoringSettingsInternal resolves the effective authoring settings
 // without a principal, for the handoff worker and inbound path.
-func (s *Store) GetInboxAuthoringSettingsInternal(ctx context.Context, accountID, inboxID string) (InboxAuthoringSettings, error) {
+func (s *InboxSettings) GetInboxAuthoringSettingsInternal(ctx context.Context, accountID, inboxID string) (InboxAuthoringSettings, error) {
 	return s.inboxAuthoringSettingsInternal(ctx, accountID, inboxID)
 }
 
-func (s *Store) inboxAuthoringSettingsInternal(ctx context.Context, accountID, inboxID string) (InboxAuthoringSettings, error) {
+func (s *InboxSettings) inboxAuthoringSettingsInternal(ctx context.Context, accountID, inboxID string) (InboxAuthoringSettings, error) {
 	kind, stored, notify, err := s.inboxAuthoring(ctx, accountID, inboxID)
 	if err != nil {
 		return InboxAuthoringSettings{}, err
@@ -71,7 +71,7 @@ func (s *Store) inboxAuthoringSettingsInternal(ctx context.Context, accountID, i
 }
 
 // connectedAddress supplies the default returned by the authoring metadata.
-func (s *Store) connectedAddress(ctx context.Context, accountID, inboxID string) string {
+func (s *InboxSettings) connectedAddress(ctx context.Context, accountID, inboxID string) string {
 	var address string
 	if err := s.read.QueryRowContext(ctx, `SELECT address FROM inboxes WHERE id=? AND account_id=?`, inboxID, accountID).Scan(&address); err != nil {
 		return ""

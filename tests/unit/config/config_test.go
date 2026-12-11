@@ -322,3 +322,39 @@ func TestTrustedProxiesAtOrNarrowerThanFloorAccepted(t *testing.T) {
 		t.Fatalf("/9 must be accepted: %v", err)
 	}
 }
+
+func TestSMTPSubmissionConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		name                           string
+		env                            map[string]string
+		wantAddr                       string
+		wantExplicit, wantErr, wantTLS bool
+	}{
+		{name: "default is plaintext on 587", wantAddr: ":587"},
+		{name: "off disables", env: map[string]string{"SMTP_SUBMISSION_ADDR": "off"}, wantAddr: "", wantExplicit: true},
+		{name: "custom addr", env: map[string]string{"SMTP_SUBMISSION_ADDR": "192.168.1.10:2587"}, wantAddr: "192.168.1.10:2587", wantExplicit: true},
+		{name: "cert without key", env: map[string]string{"SMTP_SUBMISSION_CERT_FILE": "c.pem"}, wantErr: true},
+		{name: "require tls without cert", env: map[string]string{"SMTP_SUBMISSION_REQUIRE_TLS": "true"}, wantErr: true},
+		{name: "tls", env: map[string]string{"SMTP_SUBMISSION_CERT_FILE": "c.pem", "SMTP_SUBMISSION_KEY_FILE": "k.pem", "SMTP_SUBMISSION_REQUIRE_TLS": "true"}, wantAddr: ":587", wantTLS: true},
+		{name: "bad cidr", env: map[string]string{"SMTP_SUBMISSION_PLAINTEXT_CIDRS": "nope"}, wantErr: true},
+		{name: "good cidr", env: map[string]string{"SMTP_SUBMISSION_PLAINTEXT_CIDRS": "100.64.0.0/10, 10.0.0.0/8"}, wantAddr: ":587"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("APP_ENCRYPTION_KEY", testKey)
+			t.Setenv("BASE_URL", "https://mail.example.com")
+			for _, k := range []string{"SMTP_SUBMISSION_ADDR", "SMTP_SUBMISSION_CERT_FILE", "SMTP_SUBMISSION_KEY_FILE", "SMTP_SUBMISSION_REQUIRE_TLS", "SMTP_SUBMISSION_PLAINTEXT_CIDRS", "SMTP_SUBMISSION_HOST"} {
+				t.Setenv(k, tc.env[k])
+			}
+			cfg, err := config.Load()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("error = %v, wantErr %v", err, tc.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if cfg.SMTPSubmissionAddr != tc.wantAddr || cfg.SMTPSubmissionExplicit != tc.wantExplicit || cfg.SMTPSubmissionRequireTLS != tc.wantTLS {
+				t.Fatalf("got addr %q explicit %v requireTLS %v", cfg.SMTPSubmissionAddr, cfg.SMTPSubmissionExplicit, cfg.SMTPSubmissionRequireTLS)
+			}
+		})
+	}
+}

@@ -35,6 +35,9 @@ services:
       - ./data:/data
     ports:
       - "0.0.0.0:8081:8081"
+      # SMTP submission is available on the Docker network at port 587.
+      # To publish it on the host, uncomment this loopback mapping.
+      # - "127.0.0.1:587:587"
       # Dedicated inbound webhook listener (:8082). This is the receiver the
       # Cloudflare Worker and the Microsoft push subscription post to (via
       # DEDICATED_RECEIVER_URL), and it is the only listener that serves the

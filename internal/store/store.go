@@ -19,6 +19,7 @@ import (
 )
 
 type Store struct {
+	InboxSettings
 	inboxLogger *slog.Logger
 	write       *sql.DB
 	read        *sql.DB
@@ -49,7 +50,7 @@ func Open(dataDir string) (*Store, error) {
 	r.SetMaxOpenConns(6)
 	r.SetMaxIdleConns(2)
 	r.SetConnMaxIdleTime(5 * time.Minute)
-	s := &Store{write: w, read: r, path: path}
+	s := &Store{InboxSettings: InboxSettings{read: r, write: w}, write: w, read: r, path: path}
 	if err := s.migrate(context.Background()); err != nil {
 		s.Close()
 		return nil, err

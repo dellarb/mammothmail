@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"strings"
@@ -31,6 +32,13 @@ const (
 // specified. It is distinct from a permission or CAS error so the UI can point
 // at the offending field.
 var ErrMXInvalidInput = errors.New("invalid MX receiver settings")
+
+// maxMXTimeoutSeconds is the largest whole-seconds timeout that converts to
+// a time.Duration without overflowing an int64 (the included-edge runtime
+// converts these second fields with time.Duration(v) * time.Second).
+// Values above it are refused at save time on the raw integer, before any
+// such conversion can wrap them into a small positive timeout.
+const maxMXTimeoutSeconds = math.MaxInt64 / int64(time.Second)
 
 // MXSettingsAAD binds the installation MX receiver's stored secret and config
 // blob to the installation row. There is exactly one row, so a fixed scope id
@@ -651,8 +659,10 @@ func validateMXIncludedSettings(blob mxStoredConfig, coreMaxMessageBytes int64) 
 	if blob.MaxRecipients < 0 || blob.MaxConnections < 0 {
 		return fmt.Errorf("%w: SMTP limits must not be negative", ErrMXInvalidInput)
 	}
-	if blob.DNSTimeoutSeconds < 0 || blob.ReadTimeoutSeconds < 0 || blob.WriteTimeoutSeconds < 0 || blob.DataTimeoutSeconds < 0 {
-		return fmt.Errorf("%w: SMTP timeouts must not be negative", ErrMXInvalidInput)
+	if blob.DNSTimeoutSeconds < 0 || blob.ReadTimeoutSeconds < 0 || blob.WriteTimeoutSeconds < 0 || blob.DataTimeoutSeconds < 0 ||
+		int64(blob.DNSTimeoutSeconds) > maxMXTimeoutSeconds || int64(blob.ReadTimeoutSeconds) > maxMXTimeoutSeconds ||
+		int64(blob.WriteTimeoutSeconds) > maxMXTimeoutSeconds || int64(blob.DataTimeoutSeconds) > maxMXTimeoutSeconds {
+		return fmt.Errorf("%w: SMTP timeouts must not be negative or overflow a duration", ErrMXInvalidInput)
 	}
 	if blob.Hostname != "" {
 		if err := validateMXHostname(blob.Hostname); err != nil {

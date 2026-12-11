@@ -49,6 +49,10 @@ func TestAPICommonSendResponse(t *testing.T) {
 			svc, h, u, dom, box := httpFixture(t)
 			ctx := context.Background()
 			key := adminKey(t, svc, u)
+			_, requester, err := svc.Store.CreateAPIKey(ctx, u.AccountID, "requester", false, map[string]string{box.ID: "assistant"})
+			if err != nil {
+				t.Fatal(err)
+			}
 			original := seedInbound(t, svc, box, "contract", "<contract@test>", "Original", "original body")
 			if wait {
 				provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -82,7 +86,7 @@ func TestAPICommonSendResponse(t *testing.T) {
 			draft := createDraft(t, h, key, box.ID)
 			post("/v1/drafts/"+draft.ID+"/send", `{}`)
 			draft = createDraft(t, h, key, box.ID)
-			if rr := apiDo(h, "POST", "/v1/drafts/"+draft.ID+"/request-send", key, `{}`); rr.Code != 200 {
+			if rr := apiDo(h, "POST", "/v1/drafts/"+draft.ID+"/request-send", requester, `{}`); rr.Code != 200 {
 				t.Fatalf("request send: %d %s", rr.Code, rr.Body.String())
 			}
 			post("/v1/drafts/"+draft.ID+"/approve", `{}`)
@@ -227,6 +231,10 @@ func TestAPIIdempotencyReplaysConsumedDraft(t *testing.T) {
 	t.Parallel()
 	svc, h, u, _, box := httpFixture(t)
 	key := adminKey(t, svc, u)
+	_, requester, err := svc.Store.CreateAPIKey(context.Background(), u.AccountID, "requester", false, map[string]string{box.ID: "assistant"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	post := func(method, path, body, idem string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -255,7 +263,7 @@ func TestAPIIdempotencyReplaysConsumedDraft(t *testing.T) {
 
 	// Approval.
 	approved := createDraft(t, h, key, box.ID)
-	if rr := apiDo(h, "POST", "/v1/drafts/"+approved.ID+"/request-send", key, `{}`); rr.Code != 200 {
+	if rr := apiDo(h, "POST", "/v1/drafts/"+approved.ID+"/request-send", requester, `{}`); rr.Code != 200 {
 		t.Fatalf("request-send %d %s", rr.Code, rr.Body.String())
 	}
 	approvePath := "/v1/drafts/" + approved.ID + "/approve"
@@ -269,7 +277,7 @@ func TestAPIIdempotencyReplaysConsumedDraft(t *testing.T) {
 	// Reusing an approval key for a different approval conflicts rather than
 	// returning the first draft's message.
 	other := createDraft(t, h, key, box.ID)
-	if rr := apiDo(h, "POST", "/v1/drafts/"+other.ID+"/request-send", key, `{}`); rr.Code != 200 {
+	if rr := apiDo(h, "POST", "/v1/drafts/"+other.ID+"/request-send", requester, `{}`); rr.Code != 200 {
 		t.Fatalf("second request-send %d %s", rr.Code, rr.Body.String())
 	}
 	if rr := post("POST", "/v1/drafts/"+other.ID+"/approve", `{}`, "draft-approve"); rr.Code != 409 {

@@ -330,6 +330,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /ui/keys/{id}/edit", s.withSession(s.withCSRF(s.uiUpdateKey)))
 	m.HandleFunc("POST /ui/keys/{id}/rotate", s.withSession(s.withCSRF(s.uiRotateKey)))
 	m.HandleFunc("POST /ui/keys/{id}/delete", s.withSession(s.withCSRF(s.uiDeleteKey)))
+	m.HandleFunc("POST /ui/smtp-clients/{id}/edit", s.withSession(s.withCSRF(s.uiUpdateSMTPClient)))
+	m.HandleFunc("POST /ui/smtp-clients/{id}/rotate", s.withSession(s.withCSRF(s.uiRotateSMTPClient)))
+	m.HandleFunc("POST /ui/smtp-clients/{id}/delete", s.withSession(s.withCSRF(s.uiDeleteSMTPClient)))
 	m.HandleFunc("POST /ui/hermes/{id}/edit", s.withSession(s.withCSRF(s.uiUpdateHermes)))
 	m.HandleFunc("POST /ui/hermes/{id}/delete", s.withSession(s.withCSRF(s.uiDeleteHermes)))
 	m.HandleFunc("POST /ui/openclaw/{id}/edit", s.withSession(s.withCSRF(s.uiUpdateHermes)))
@@ -1131,7 +1134,14 @@ func decodeJSONOptionalLimit(w http.ResponseWriter, r *http.Request, v any, limi
 	return true
 }
 func mapStoreError(w http.ResponseWriter, err error) {
+	var notAllowed *app.RecipientsNotAllowedError
 	switch {
+	case errors.As(err, &notAllowed):
+		// The unlisted addresses are named so a client can tell its operator
+		// exactly which recipient the inbox's send allow list refused.
+		writeJSON(w, 403, map[string]any{"error": notAllowed.Error(), "code": "recipient_not_allowed", "recipients": notAllowed.Recipients})
+	case errors.Is(err, app.ErrApprovalNeedsPerson):
+		writeJSON(w, 403, map[string]string{"error": err.Error(), "code": "approval_needs_person"})
 	case errors.Is(err, store.ErrSenderNotAllowed):
 		writeError(w, 403, "sender not allowed")
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, sql.ErrNoRows):

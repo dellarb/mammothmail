@@ -59,7 +59,12 @@ func TestEmptyTrashDrainsUncachedIMAPAndFreezesTargets(t *testing.T) {
 	w := app.NewActionWorker(svc, rm)
 	w.Start()
 	defer w.Stop()
-	got, err := svc.WaitForInboxAction(ctx, p, a.ID, 20*time.Second)
+	// The wait budget is generous because this drain (501 uncached IMAP
+	// messages through a real action worker) runs beside the whole package
+	// under -race; at 20s it was within a few seconds of the limit and timed
+	// out under full-suite load while passing standalone. The assertions
+	// below are unchanged — this only widens patience, not the outcome.
+	got, err := svc.WaitForInboxAction(ctx, p, a.ID, 35*time.Second)
 	if err != nil || got.State != "done" || got.EmptyTrash == nil || got.EmptyTrash.Purged != 501 {
 		t.Fatalf("operation: %+v %v", got, err)
 	}
@@ -261,7 +266,7 @@ func TestEmptyTrashMicrosoftEnumeratesBeforeDeleting(t *testing.T) {
 	w := app.NewActionWorker(svc, rm)
 	w.Start()
 	defer w.Stop()
-	got, err := svc.WaitForInboxAction(ctx, p, a.ID, 20*time.Second)
+	got, err := svc.WaitForInboxAction(ctx, p, a.ID, 35*time.Second)
 	if err != nil || got.State != "done" || got.EmptyTrash.Purged != 101 {
 		t.Fatalf("Microsoft Empty Trash: %+v %v", got, err)
 	}

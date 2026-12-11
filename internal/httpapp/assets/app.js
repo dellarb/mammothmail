@@ -1049,6 +1049,13 @@
   var errorBox = document.getElementById('key-error');
   var doneBtn = document.getElementById('key-done');
   var matrix = document.getElementById('key-matrix');
+  // The standalone-inbox rows render their address cell empty (an address is
+  // not valid text in a template action) and get it from data-inbox-address.
+  if (matrix) {
+    matrix.querySelectorAll('td.domain-inbox[data-inbox-address]').forEach(function (cell) {
+      cell.textContent = cell.getAttribute('data-inbox-address');
+    });
+  }
   var submitBtn = document.getElementById('key-submit');
   var rotateBtn = document.getElementById('key-rotate');
   var hermesInbox = form.querySelector('.key-fields[data-type=hermes] select[name=inbox]');
@@ -1059,12 +1066,11 @@
   var openclawWarning = document.getElementById('key-openclaw-warning');
   var openclawAckRow = document.getElementById('key-openclaw-ack-row');
   var openclawAck = document.getElementById('key-openclaw-ack');
-  var openclawAlpha = document.getElementById('key-openclaw-alpha');
+  var openclawBeta = document.getElementById('key-openclaw-beta');
   var adminSnapshot = null;
   // adminSendSnapshot holds the checked domain-wide sending boxes while the Admin
   // checkbox is ticked, so unticking restores the operator's staged state.
   var adminSendSnapshot = null;
-  var currentKind = 'api';
   var webhookFields = form.querySelector('.key-fields[data-type=webhook]');
   var webhookAuth = webhookFields.querySelector('select[name=auth]');
   var bearerFields = document.createElement('div');
@@ -1103,10 +1109,10 @@
       ? 'Leave blank to keep the current secret. Paste only the token, without Bearer, or Generate a replacement. It changes when you save.'
       : 'Paste only the token, without Bearer, or click Generate. Copy it before saving if another app needs it.';
     if (rotateBtn) {
-      var canRotate = editing && !!idInput.value && (sel.value === 'api' || (sel.value === 'webhook' && !active));
+      var canRotate = editing && !!idInput.value && (sel.value === 'api' || sel.value === 'smtp' || (sel.value === 'webhook' && !active));
       rotateBtn.hidden = !canRotate;
       rotateBtn.style.display = canRotate ? '' : 'none';
-      rotateBtn.textContent = sel.value === 'webhook' ? 'Rotate signing secret' : 'Rotate key';
+      rotateBtn.textContent = sel.value === 'smtp' ? 'Rotate password' : (sel.value === 'webhook' ? 'Rotate signing secret' : 'Rotate key');
     }
   }
 
@@ -1132,9 +1138,13 @@
       });
     });
     dlg.classList.add('key-dialog--wide');
-    var connectorCreate = form.getAttribute('action') === '/ui/keys' && sel.value !== 'api';
+    var creating = form.getAttribute('action') === '/ui/keys';
+    var client = sel.value === 'api' || sel.value === 'smtp';
+    var connectorCreate = creating && !client;
+    nameInput.readOnly = !creating && sel.value === 'smtp';
+    document.getElementById('smtp-inbox').disabled = !creating || sel.value !== 'smtp';
     if (title) {
-      title.textContent = connectorCreate ? 'Add connector' : (form.getAttribute('action') === '/ui/keys' ? 'Add client' : (sel.value === 'api' ? 'Edit client' : 'Edit connector'));
+      title.textContent = creating ? (client ? 'Add client' : 'Add connector') : (client ? 'Edit client' : 'Edit connector');
     }
     if (submitBtn && form.getAttribute('action') === '/ui/keys') {
       submitBtn.textContent = connectorCreate ? 'Add connector' : 'Add client';
@@ -1152,10 +1162,10 @@
     });
     syncHermesRisk();
     syncBearer();
-    // The OpenClaw connector's early-alpha note sits between the Type and Name
+    // The OpenClaw connector's beta note sits between the Type and Name
     // fields, so it follows the selected type like the per-type field sets.
-    if (openclawAlpha) {
-      openclawAlpha.hidden = sel.value !== 'openclaw';
+    if (openclawBeta) {
+      openclawBeta.hidden = sel.value !== 'openclaw';
     }
   }
 
@@ -1450,7 +1460,6 @@
     idInput.value = '';
     adminSnapshot = null;
     adminSendSnapshot = null;
-    currentKind = 'api';
     createSource = 'client';
     fixedInboxID = '';
     returnInboxID = '';
@@ -1477,7 +1486,6 @@
     idInput.value = '';
     adminSnapshot = null;
     adminSendSnapshot = null;
-    currentKind = 'hermes';
     createSource = 'connector';
     fixedInboxID = inboxID || '';
     returnInboxID = fixedInboxID;
@@ -1503,9 +1511,8 @@
     fixedInboxID = '';
     returnInboxID = '';
     setAPIOptionVisible(true);
-    var kind = isRelayKind(btn.dataset.kind) || btn.dataset.kind === 'webhook' ? btn.dataset.kind : 'api';
-    currentKind = kind;
-    var segment = isRelayKind(kind) ? kind : (kind === 'webhook' ? 'webhooks' : 'keys');
+    var kind = isRelayKind(btn.dataset.kind) || btn.dataset.kind === 'webhook' || btn.dataset.kind === 'smtp' ? btn.dataset.kind : 'api';
+    var segment = { smtp: 'smtp-clients', webhook: 'webhooks', api: 'keys' }[kind] || kind;
     form.action = '/ui/' + segment + '/' + btn.dataset.id + '/edit';
     idInput.value = btn.dataset.id;
     sel.value = kind;
@@ -1541,6 +1548,11 @@
       }
       matrix.querySelectorAll('button.key-matrix-domainsend-btn').forEach(function (b) {
         setMatrixDomainSend(b.getAttribute('data-inbox'), sends.indexOf(b.getAttribute('data-inbox')) !== -1);
+      });
+    } else if (kind === 'smtp') {
+      document.getElementById('smtp-inbox').value = btn.dataset.inbox;
+      form.querySelectorAll('.key-fields[data-type=smtp] input[name=role]').forEach(function (radio) {
+        radio.checked = radio.value === btn.dataset.role;
       });
     } else if (kind === 'webhook') {
       var wf = form.querySelector('.key-fields[data-type=webhook]');
@@ -1604,7 +1616,12 @@
       }
       return res.json();
     }).then(function (data) {
-      if (sel.value !== 'api') {
+      // An SMTP client has an inbox picker too, but it is a client, not a
+      // connector, so Done must return to the main screen rather than the
+      // inbox's connectors tab.
+      if (sel.value === 'smtp') {
+        returnInboxID = '';
+      } else if (sel.value !== 'api') {
         var activeInbox = form.querySelector('.key-fields[data-type=' + sel.value + '] select[name=inbox]');
         returnInboxID = activeInbox ? activeInbox.value : returnInboxID;
       }
@@ -1672,8 +1689,12 @@
       if (!id) {
         return;
       }
-      var webhook = currentKind === 'webhook';
-      if (!window.confirm(webhook ? 'Rotate this webhook signing secret? The current secret stops working immediately.' : 'Rotate this API key? The current key stops working immediately.')) {
+      var prompt = {
+        smtp: 'Rotate this SMTP password? The current password stops working immediately.',
+        webhook: 'Rotate this webhook signing secret? The current secret stops working immediately.',
+        api: 'Rotate this API key? The current key stops working immediately.'
+      };
+      if (!window.confirm(prompt[sel.value])) {
         return;
       }
       var csrfInput = form.querySelector('[name=_csrf]');
@@ -1682,7 +1703,7 @@
         body.append('_csrf', csrfInput.value);
       }
       rotateBtn.disabled = true;
-      var rotatePath = webhook ? '/ui/webhooks/' + encodeURIComponent(id) + '/rotate' : '/ui/keys/' + encodeURIComponent(id) + '/rotate';
+      var rotatePath = form.getAttribute('action').replace(/\/edit$/, '/rotate');
       fetch(rotatePath, {
         method: 'POST',
         headers: {
@@ -1694,7 +1715,7 @@
       }).then(function (res) {
         if (!res.ok) {
           return res.text().then(function (text) {
-            throw new Error(text || 'Could not rotate key');
+            throw new Error(text || 'Could not rotate credential');
           });
         }
         return res.json();
@@ -1703,7 +1724,7 @@
         showResult(data);
       }).catch(function (err) {
         rotateBtn.disabled = false;
-        errorBox.textContent = err.message || 'Could not rotate key';
+        errorBox.textContent = err.message || 'Could not rotate credential';
         errorBox.hidden = false;
       });
     });
@@ -2562,6 +2583,123 @@
   });
 })();
 
+// initRecipientEditor wires a Sending allow list: a restrict toggle that
+// reveals the list, the list of allowed recipient patterns (posted as repeated
+// allowed_recipient fields) and the block/hold choice. The edit dialog's list is
+// the inbox's own; the add dialog's is posted with the new inbox, so opts.names
+// prefixes the element ids (inbox-add rather than the default inbox) and
+// opts.item is the empty-list line it starts with.
+function initRecipientEditor(opts) {
+  var names = (opts && opts.names) || 'inbox';
+  var restrict = document.getElementById(names + '-recipient-restricted');
+  var section = document.getElementById(names + '-recipient-section');
+  var list = document.getElementById(names + '-recipient-list');
+  var input = document.getElementById(names + '-recipient-input');
+  var addBtn = document.getElementById(names + '-recipient-add');
+  var emptyText = (opts && opts.item) || 'No addresses yet: every send to another address is blocked.';
+  function refresh() {
+    if (section && restrict) {
+      section.hidden = !restrict.checked;
+    }
+    if (!list) {
+      return;
+    }
+    var empty = list.querySelector('.empty');
+    if (list.querySelectorAll('input[name=allowed_recipient]').length === 0) {
+      if (!empty) {
+        var li = document.createElement('li');
+        li.className = 'empty';
+        li.textContent = emptyText;
+        list.appendChild(li);
+      }
+    } else if (empty) {
+      empty.remove();
+    }
+  }
+  function add(value) {
+    value = (value || '').trim().toLowerCase();
+    if (!list || !value) {
+      return;
+    }
+    var exists = Array.prototype.some.call(list.querySelectorAll('input[name=allowed_recipient]'), function (el) {
+      return el.value === value;
+    });
+    if (exists) {
+      return;
+    }
+    var li = document.createElement('li');
+    var hidden = document.createElement('input');
+    hidden.type = 'hidden';
+    hidden.name = 'allowed_recipient';
+    hidden.value = value;
+    var label = document.createElement('span');
+    label.className = 'addr';
+    label.textContent = value;
+    var remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'secondary icon-btn';
+    remove.title = 'Remove';
+    remove.setAttribute('aria-label', 'Remove ' + value);
+    remove.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+    remove.addEventListener('click', function () {
+      li.remove();
+      refresh();
+    });
+    li.appendChild(hidden);
+    li.appendChild(label);
+    li.appendChild(remove);
+    list.appendChild(li);
+    refresh();
+  }
+  function addFromInput() {
+    if (!input) {
+      return;
+    }
+    input.value.split(/[\s,;]+/).forEach(add);
+    input.value = '';
+  }
+  // focusInput moves the cursor to the list's entry field when the list is
+  // open, and reports whether it did. It never touches the restriction: the
+  // checkbox is a saved setting and only the admin's click may change it.
+  function focusInput() {
+    if (!input || input.disabled || (section && section.hidden)) {
+      return false;
+    }
+    input.focus();
+    return true;
+  }
+  if (restrict) {
+    restrict.addEventListener('change', refresh);
+  }
+  if (addBtn) {
+    addBtn.addEventListener('click', addFromInput);
+  }
+  if (input) {
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addFromInput();
+      }
+    });
+  }
+  return {
+    set: function (raw, restricted) {
+      if (list) {
+        list.innerHTML = '';
+      }
+      (raw || '').split(',').forEach(add);
+      if (restrict) {
+        restrict.checked = !!restricted;
+      }
+      if (input) {
+        input.value = '';
+      }
+      refresh();
+    },
+    focusInput: focusInput
+  };
+}
+
 // initSenderEditor wires an allow-list editor shared by the add and edit
 // inbox dialogs: a list of allowed addresses, an approver address that is
 // always allowed, and a restrict toggle that reveals the list.
@@ -2732,6 +2870,17 @@ var initSenderEditor = (function () {
       }
     }
 
+    // focusInput moves the cursor to the list's entry field when the list is
+    // open, and reports whether it did. It never touches the restriction: the
+    // checkbox is a saved setting and only the admin's click may change it.
+    function focusInput() {
+      if (!input || input.disabled || !isRestricted()) {
+        return false;
+      }
+      input.focus();
+      return true;
+    }
+
     function approverEdited() {
       var current = Array.prototype.map.call(list.querySelectorAll('input[name=allowed]'), function (i) {
         return i.value;
@@ -2784,6 +2933,7 @@ var initSenderEditor = (function () {
       setRequireAuth: setRequireAuth,
       setMX: setMX,
       clearInput: clearInput,
+      focusInput: focusInput,
       reset: reset
     };
   };
@@ -3284,6 +3434,12 @@ function aliasNameByAddress(list) {
     mxSection: document.getElementById('inbox-add-require-auth-section'),
     addBtn: document.getElementById('inbox-add-sender-add')
   });
+  // The add dialog posts both allow lists to /ui/inboxes, so its Allow list tab
+  // shows the same send list editor.
+  var addRecipientEditor = initRecipientEditor({
+    names: 'inbox-add',
+    item: 'Add an address below to allow sending to it.'
+  });
   var addDomainEl = document.querySelector('#inbox-dialog [name=domain]');
   function refreshAddRequireAuth() {
     var opt = addDomainEl && addDomainEl.options[addDomainEl.selectedIndex];
@@ -3337,6 +3493,7 @@ function aliasNameByAddress(list) {
         standaloneForm.reset();
       }
       editor.reset();
+      addRecipientEditor.set('', false);
       refreshAddRequireAuth();
       aliasEditor.reset();
       refreshAddSender();
@@ -3345,6 +3502,13 @@ function aliasNameByAddress(list) {
       }
       dlg.showModal();
     });
+  }
+  // Opening the Allow list tab puts the cursor in the first open list's entry
+  // field. It never ticks or unticks a restriction; see focusInput.
+  if (dlg) {
+    dlg._onAllowTab = function () {
+      editor.focusInput() || addRecipientEditor.focusInput();
+    };
   }
   var cancel = document.getElementById('inbox-cancel');
   if (cancel) {
@@ -3588,9 +3752,7 @@ function aliasNameByAddress(list) {
   if (!form) {
     return;
   }
-  var formId = form.id;
-  var all = document.getElementById('select-all');
-  var boxes = document.querySelectorAll('input[name=ids][form=' + formId + ']');
+  var boxSelector = 'input[name=ids][form=' + form.id + ']';
   var banner = document.querySelector('[data-select-banner]');
   var scopeInput = form.querySelector('input[name=scope]');
   var pageSpan = banner ? banner.querySelector('[data-select-page]') : null;
@@ -3602,24 +3764,15 @@ function aliasNameByAddress(list) {
     el.textContent = String(total);
   });
 
-  function checkedCount() {
-    var n = 0;
-    boxes.forEach(function (box) {
-      if (box.checked) {
-        n++;
-      }
-    });
-    return n;
-  }
-
   function setScope(scope) {
     if (scopeInput) {
       scopeInput.value = scope;
     }
   }
 
-  function refreshAll() {
-    var n = checkedCount();
+  function refreshAll(boxes) {
+    var all = document.getElementById('select-all');
+    var n = Array.from(boxes).filter(function (box) { return box.checked; }).length;
     if (all) {
       all.checked = n > 0 && n === boxes.length;
       all.indeterminate = n > 0 && n < boxes.length;
@@ -3644,49 +3797,46 @@ function aliasNameByAddress(list) {
     if (pageCount) pageCount.textContent = String(boxes.length);
   }
 
-  if (all) {
-    all.addEventListener('change', function () {
-      if (all.checked) {
-        setScope('page');
-      }
+  // Live refresh replaces the list, so handle changes on its current inputs.
+  document.addEventListener('change', function (e) {
+    var target = e.target;
+    var header = target.id === 'select-all';
+    if (!header && (!target.matches || !target.matches(boxSelector))) {
+      return;
+    }
+    var boxes = document.querySelectorAll(boxSelector);
+    if (header) {
       boxes.forEach(function (box) {
-        box.checked = all.checked;
+        box.checked = target.checked;
       });
-      refreshAll();
-    });
-  }
-  boxes.forEach(function (box) {
-    box.addEventListener('change', function () {
-      if (!box.checked) {
-        setScope('page');
-      }
-      refreshAll();
-    });
+    }
+    if (header || !target.checked) {
+      setScope('page');
+    }
+    refreshAll(boxes);
   });
 
   if (banner) {
     var allLink = banner.querySelector('[data-select-all-link]');
     if (allLink) {
       allLink.addEventListener('click', function () {
+        var boxes = document.querySelectorAll(boxSelector);
         boxes.forEach(function (box) {
           box.checked = true;
         });
         setScope('all');
-        refreshAll();
+        refreshAll(boxes);
       });
     }
     var clearLink = banner.querySelector('[data-clear-selection]');
     if (clearLink) {
       clearLink.addEventListener('click', function () {
+        var boxes = document.querySelectorAll(boxSelector);
         boxes.forEach(function (box) {
           box.checked = false;
         });
-        if (all) {
-          all.checked = false;
-          all.indeterminate = false;
-        }
         setScope('page');
-        refreshAll();
+        refreshAll(boxes);
       });
     }
   }
@@ -3913,6 +4063,13 @@ function clearUrlParams(names) {
     mxSection: document.getElementById('inbox-edit-require-auth-section'),
     addBtn: document.getElementById('inbox-sender-add')
   });
+  var recipientEditor = initRecipientEditor();
+  // Opening the Allow list tab puts the cursor in the first open list's entry
+  // field. It never ticks or unticks a restriction: those checkboxes are the
+  // inbox's saved settings and are posted on Save.
+  dlg._onAllowTab = function () {
+    editor.focusInput() || recipientEditor.focusInput();
+  };
   // The inbox settings shell owns section navigation and sub-views; see
   // bindInboxSettingsShell.
   var inboxSubmitting = false;
@@ -4961,6 +5118,10 @@ function clearUrlParams(names) {
         deleteBtn.dataset.address = btn.dataset.address || '';
       }
       display.value = btn.dataset.name || '';
+      var customFromNameEl = document.getElementById('inbox-edit-custom-from-name');
+      if (customFromNameEl) {
+        customFromNameEl.checked = btn.dataset.allowCustomFromName === '1';
+      }
       address.value = btn.dataset.address || '';
       dlg._inboxKind = btn.dataset.kind || 'domain';
       populateRemoteTabs(btn);
@@ -4971,6 +5132,7 @@ function clearUrlParams(names) {
       editor.setMX(btn.dataset.mx === '1');
       editor.setSenders(btn.dataset.allowed || '', btn.dataset.approverEmail || '');
       editor.clearInput();
+      recipientEditor.set(btn.dataset.recipients || '', btn.dataset.recipientRestricted === '1');
       editPrimary = btn.dataset.address || '';
       editPrimaryName = btn.dataset.name || '';
       editDesired = btn.dataset.defaultSender || '';
@@ -5344,6 +5506,10 @@ function bindInboxSettingsShell(dlg) {
       inboxSave.hidden = false;
       inboxSave.textContent = 'Save';
       inboxSave.setAttribute('form', 'inbox-edit-form');
+    }
+    // The Allow list tab moves the cursor to an open list; see _onAllowTab.
+    if (name === 'allow' && dlg._onAllowTab) {
+      dlg._onAllowTab();
     }
   }
 
@@ -8242,7 +8408,8 @@ function generateBearerSecret() {
   // are absent, or when the trees are identical, so an unchanged list is never
   // rewritten.
   function swapFragment(part) {
-    if (!part || !part.current) {
+    // A selection or focus can change while the fragment is loading.
+    if (!canSwap() || !part || !part.current) {
       return;
     }
     if (!part.incoming) {
@@ -8884,3 +9051,77 @@ document.addEventListener('click', function (e) {
   var i = t.querySelector('input');
   if (i) i.focus();
 });
+
+// Compose send allow list: when the inbox restricts recipients, name any
+// unlisted To/Cc/Bcc address under the form and disable Send. The server
+// enforces the list independently.
+(function () {
+  var form = document.querySelector('form[data-recipient-policy]');
+  if (!form) {
+    return;
+  }
+  var policy;
+  try {
+    policy = JSON.parse(form.getAttribute('data-recipient-policy'));
+  } catch (e) {
+    return;
+  }
+  var note = document.getElementById('compose-recipient-note');
+  var send = form.querySelector('[data-send-button]');
+  var own = (policy.own || []).map(function (a) { return String(a).toLowerCase(); });
+  var allowed = (policy.allowed || []).map(function (a) { return String(a).toLowerCase(); });
+  function matches(pattern, addr) {
+    if (pattern.indexOf('*@') === 0) {
+      var at = addr.lastIndexOf('@');
+      if (at < 0) {
+        return false;
+      }
+      var domain = addr.slice(at + 1);
+      var want = pattern.slice(2);
+      if (want.indexOf('*.') === 0) {
+        var suffix = '.' + want.slice(2);
+        return domain.length > suffix.length && domain.slice(-suffix.length) === suffix;
+      }
+      return domain === want;
+    }
+    return pattern === addr;
+  }
+  function addresses(value) {
+    return (value || '').split(/[,;]/).map(function (part) {
+      var m = part.match(/<([^>]+)>/);
+      return (m ? m[1] : part).trim().toLowerCase();
+    }).filter(function (a) { return a.indexOf('@') > 0; });
+  }
+  function unlisted() {
+    var out = [];
+    ['to', 'cc', 'bcc'].forEach(function (name) {
+      var field = form.querySelector('[name=' + name + ']');
+      addresses(field && field.value).forEach(function (addr) {
+        if (out.indexOf(addr) >= 0 || own.indexOf(addr) >= 0) {
+          return;
+        }
+        if (!allowed.some(function (p) { return matches(p, addr); })) {
+          out.push(addr);
+        }
+      });
+    });
+    return out;
+  }
+  function refresh() {
+    var bad = unlisted();
+    if (note) {
+      note.hidden = bad.length === 0;
+      note.textContent = bad.length === 0 ? '' : 'Unlisted: ' + bad.join(', ') + (bad.length === 1 ? ' isn’t' : ' aren’t') + ' on this inbox’s send allow list. Remove the unlisted addresses or ask an admin to add them.';
+    }
+    if (send) {
+      send.disabled = bad.length > 0;
+    }
+  }
+  ['to', 'cc', 'bcc'].forEach(function (name) {
+    var field = form.querySelector('[name=' + name + ']');
+    if (field) {
+      field.addEventListener('input', refresh);
+    }
+  });
+  refresh();
+})();

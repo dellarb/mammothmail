@@ -31,7 +31,7 @@ func validDeliveryTrigger(t string) bool {
 // pointer leaves the matching field unchanged; a non-nil TrashHours of 0 is
 // rejected (it disables the sweep, which nil already expresses). The trigger,
 // when non-nil, must be "any" or "all".
-func (s *Store) SetInboxAutoActions(ctx context.Context, accountID, inboxID string, markRead *bool, trashHours *int, trigger *string) error {
+func (s *InboxSettings) SetInboxAutoActions(ctx context.Context, accountID, inboxID string, markRead *bool, trashHours *int, trigger *string) error {
 	var sets []string
 	var args []any
 	if markRead != nil {
@@ -70,7 +70,7 @@ func (s *Store) SetInboxAutoActions(ctx context.Context, accountID, inboxID stri
 
 // ClearInboxAutoTrash disables the auto-trash window for an inbox, leaving the
 // other auto-action fields unchanged.
-func (s *Store) ClearInboxAutoTrash(ctx context.Context, accountID, inboxID string) error {
+func (s *InboxSettings) ClearInboxAutoTrash(ctx context.Context, accountID, inboxID string) error {
 	res, err := s.write.ExecContext(ctx, `UPDATE inboxes SET auto_trash_after_delivery_hours=NULL WHERE id=? AND account_id=?`, inboxID, accountID)
 	if err != nil {
 		return err

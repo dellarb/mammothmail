@@ -2,19 +2,18 @@ package httpapp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/dellarb/mammothmail/internal/app"
 	"github.com/dellarb/mammothmail/internal/htmlsanitize"
-	"github.com/dellarb/mammothmail/internal/idgen"
 	"github.com/dellarb/mammothmail/internal/mailparse"
 	"github.com/dellarb/mammothmail/internal/model"
 	"github.com/dellarb/mammothmail/internal/store"
@@ -147,14 +146,14 @@ const inboxBody = `<div class="pagehead"><div class="inboxhead"><h1 class="inbox
 {{template "select-banner" .}}
 {{template "live-list-card" .}}</div></div>`
 
-const composeBody = `<div class="toolbar"><a href="{{.ComposeCancel}}">← Cancel</a></div><section class="card"><h1>{{.ComposeTitle}}</h1>{{if .ComposeError}}<div class="error">{{.ComposeError}}</div>{{end}}<form method="post" action="{{.ComposeAction}}" enctype="multipart/form-data"><input type="hidden" name="_csrf" value="{{.CSRF}}"><input type="hidden" name="_flash" value="{{.ComposeFlash}}"><input type="hidden" name="draft_id" value="{{.ComposeDraftID}}"><input type="hidden" name="draft_marker" value="{{.ComposeMarker}}"><input type="hidden" name="return_to" value="{{.ComposeCancel}}">{{if gt (len .ComposeFromOptions) 1}}<label>From</label><select name="sender">{{$from := .ComposeFrom}}{{range .ComposeFromOptions}}<option value="{{.Address}}"{{if eq .Address $from}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{else if .ComposeFromOptions}}<label>From</label><input value="{{(index .ComposeFromOptions 0).Label}}" disabled>{{end}}<div class="compose-cc-line"><label>To</label><span class="compose-opt-links"><button type="button" class="linklike" data-reveal="compose-cc"{{if .ComposeCC}} hidden{{end}}>Cc</button><button type="button" class="linklike" data-reveal="compose-bcc"{{if .ComposeBCC}} hidden{{end}}>Bcc</button><button type="button" class="linklike" data-reveal="compose-replyto"{{if .ComposeReplyTo}} hidden{{end}}>Reply-To</button></span></div><input name="to" value="{{.ComposeTo}}" placeholder="someone@example.com" required><div id="compose-cc"{{if not .ComposeCC}} hidden{{end}}><label>Cc</label><input name="cc" value="{{.ComposeCC}}"></div><div id="compose-bcc"{{if not .ComposeBCC}} hidden{{end}}><label>Bcc</label><input name="bcc" value="{{.ComposeBCC}}"></div><div id="compose-replyto"{{if not .ComposeReplyTo}} hidden{{end}}><label>Reply-To</label><input name="reply_to" value="{{.ComposeReplyTo}}" placeholder="{{if .ComposeReplyToDefault}}Default: {{.ComposeReplyToDefault}} (used when empty){{else}}Optional; replies go to the From address when empty{{end}}"></div><label>Subject</label><input name="subject" value="{{.ComposeSubject}}"><label>Message</label><textarea name="text" rows="14">{{.ComposeText}}</textarea>{{if not .ComposePlaced}}<label>Attachments</label><div class="attach-drop" id="attach-drop"><p class="attach-hint">Drag &amp; drop files here, or</p><label class="btn secondary attach-browse" for="attachments">Choose files</label><input class="attach-input" type="file" id="attachments" name="attachments" multiple><ul class="attach-list" id="attach-list"></ul></div><div class="attach-overlay" id="attach-overlay" hidden aria-hidden="true"><div class="attach-overlay-inner">Drop files to attach</div></div>{{end}}{{if .ComposeNote}}<p class="muted">{{.ComposeNote}}</p>{{end}}<div class="dialog-actions"><a class="btn secondary" href="{{.ComposeCancel}}">Cancel</a><button type="submit" name="action" value="draft" class="secondary">Save draft</button>{{if not .ComposePlaced}}<button type="submit" name="action" value="send">Send</button>{{end}}</div></form></section>`
+const composeBody = `<div class="toolbar"><a href="{{.ComposeCancel}}">← Cancel</a></div><section class="card"><h1>{{.ComposeTitle}}</h1>{{if .ComposeError}}<div class="error">{{.ComposeError}}</div>{{end}}<form method="post" action="{{.ComposeAction}}" enctype="multipart/form-data"{{if .ComposeRecipientPolicy}} data-recipient-policy="{{.ComposeRecipientPolicy}}"{{end}}><input type="hidden" name="_csrf" value="{{.CSRF}}"><input type="hidden" name="_flash" value="{{.ComposeFlash}}"><input type="hidden" name="draft_id" value="{{.ComposeDraftID}}"><input type="hidden" name="draft_marker" value="{{.ComposeMarker}}"><input type="hidden" name="return_to" value="{{.ComposeCancel}}">{{if gt (len .ComposeFromOptions) 1}}<label>From</label><select name="sender">{{$from := .ComposeFrom}}{{range .ComposeFromOptions}}<option value="{{.Address}}"{{if eq .Address $from}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{else if .ComposeFromOptions}}<label>From</label><input value="{{(index .ComposeFromOptions 0).Label}}" disabled>{{end}}<div class="compose-cc-line"><label>To</label><span class="compose-opt-links"><button type="button" class="linklike" data-reveal="compose-cc"{{if .ComposeCC}} hidden{{end}}>Cc</button><button type="button" class="linklike" data-reveal="compose-bcc"{{if .ComposeBCC}} hidden{{end}}>Bcc</button><button type="button" class="linklike" data-reveal="compose-replyto"{{if .ComposeReplyTo}} hidden{{end}}>Reply-To</button></span></div><input name="to" value="{{.ComposeTo}}" placeholder="someone@example.com" required><div id="compose-cc"{{if not .ComposeCC}} hidden{{end}}><label>Cc</label><input name="cc" value="{{.ComposeCC}}"></div><div id="compose-bcc"{{if not .ComposeBCC}} hidden{{end}}><label>Bcc</label><input name="bcc" value="{{.ComposeBCC}}"></div><div id="compose-replyto"{{if not .ComposeReplyTo}} hidden{{end}}><label>Reply-To</label><input name="reply_to" value="{{.ComposeReplyTo}}" placeholder="{{if .ComposeReplyToDefault}}Default: {{.ComposeReplyToDefault}} (used when empty){{else}}Optional; replies go to the From address when empty{{end}}"></div><label>Subject</label><input name="subject" value="{{.ComposeSubject}}"><label>Message</label><textarea name="text" rows="14">{{.ComposeText}}</textarea>{{if not .ComposePlaced}}<label>Attachments</label><div class="attach-drop" id="attach-drop"><p class="attach-hint">Drag &amp; drop files here, or</p><label class="btn secondary attach-browse" for="attachments">Choose files</label><input class="attach-input" type="file" id="attachments" name="attachments" multiple><ul class="attach-list" id="attach-list"></ul></div><div class="attach-overlay" id="attach-overlay" hidden aria-hidden="true"><div class="attach-overlay-inner">Drop files to attach</div></div>{{end}}{{if .ComposeNote}}<p class="muted">{{.ComposeNote}}</p>{{end}}{{if .ComposeRecipientPolicy}}<p class="compose-recipient-note" id="compose-recipient-note" role="status" hidden></p>{{end}}<div class="dialog-actions"><a class="btn secondary" href="{{.ComposeCancel}}">Cancel</a><button type="submit" name="action" value="draft" class="secondary">Save draft</button>{{if not .ComposePlaced}}<button type="submit" name="action" value="send" data-send-button>Send</button>{{end}}</div></form></section>`
 
 const draftReviewBody = `<div class="toolbar"><a href="/ui/inboxes/{{.Inbox.ID}}/drafts">← Back to drafts</a></div>
 {{if .Notice}}<div class="ok notice" role="status" aria-live="polite">{{.Notice}}</div>{{end}}
 <section class="card review-card"><div class="review-head"><h1>Review draft</h1>
 {{if .ReviewDraft.SendRequest.ApproverEmail}}{{if eq .ReviewDraft.SendRequest.NotificationStatus "failed"}}<p><span class="pill danger">Notification failed</span> The approval email to {{.ReviewDraft.SendRequest.ApproverEmail}} could not be delivered.</p>{{else if eq .ReviewDraft.SendRequest.NotificationStatus "queued"}}<p><span class="pill amber">Notification queued</span> The approval email to {{.ReviewDraft.SendRequest.ApproverEmail}} has not been handed to the outbound path yet.</p>{{else}}<p><span class="pill amber">Awaiting approval</span> Requested from {{.ReviewDraft.SendRequest.ApproverEmail}}{{if .ReviewDraft.SendRequest.TokenExpiresAt}} · expires {{mailDate .ReviewDraft.SendRequest.TokenExpiresAt}}{{end}}</p>{{end}}{{else}}<p><span class="pill amber">Awaiting approval</span> Requested by {{.ReviewDraft.SendRequest.RequestedBy}} · {{mailDate .ReviewDraft.SendRequest.RequestedAt}}</p>{{end}}{{if .ReviewInvalidReply}}<p><span class="pill danger">Reply rejected</span> The last approval reply ({{.ReviewInvalidReply.Action}}) was not applied: {{.ReviewInvalidReply.Reason}} · {{mailDate .ReviewInvalidReply.CreatedAt}}. This request is still pending.</p>{{end}}</div>
 <p class="review-ask">{{if .ReviewDraft.SendRequest.RequestedBy}}<b>{{.ReviewDraft.SendRequest.RequestedBy}}</b> asks to send this email. {{end}}Approving releases it for sending exactly as shown below. The content is frozen while the request is pending.</p>
-<dl class="draftmeta"><dt>From</dt><dd>{{if .ReviewDraft.FromAddress}}{{.ReviewDraft.FromAddress}}{{else}}{{.Inbox.Address}}{{end}}</dd><dt>To</dt><dd>{{join .ReviewDraft.To ", "}}</dd>{{if .ReviewDraft.CC}}<dt>Cc</dt><dd>{{join .ReviewDraft.CC ", "}}</dd>{{end}}{{if .ReviewDraft.BCC}}<dt>Bcc</dt><dd>{{join .ReviewDraft.BCC ", "}}</dd>{{end}}{{if .ReviewDraft.ReplyTo}}<dt>Reply-To</dt><dd>{{join .ReviewDraft.ReplyTo ", "}}</dd>{{end}}<dt>Subject</dt><dd class="draftmeta-subject">{{if .ReviewDraft.Subject}}{{.ReviewDraft.Subject}}{{else}}(no subject){{end}}</dd><dt>Attachments</dt><dd>{{if .ComposeNote}}{{.ComposeNote}}{{else}}None{{end}}</dd></dl>
+<dl class="draftmeta"><dt>From</dt><dd>{{if .ReviewDraft.FromName}}{{.ReviewDraft.FromName}} &lt;{{if .ReviewDraft.FromAddress}}{{.ReviewDraft.FromAddress}}{{else}}{{.Inbox.Address}}{{end}}&gt;{{else}}{{if .ReviewDraft.FromAddress}}{{.ReviewDraft.FromAddress}}{{else}}{{.Inbox.Address}}{{end}}{{end}}</dd><dt>To</dt><dd>{{join .ReviewDraft.To ", "}}</dd>{{if .ReviewDraft.CC}}<dt>Cc</dt><dd>{{join .ReviewDraft.CC ", "}}</dd>{{end}}{{if .ReviewDraft.BCC}}<dt>Bcc</dt><dd>{{join .ReviewDraft.BCC ", "}}</dd>{{end}}{{if .ReviewDraft.ReplyTo}}<dt>Reply-To</dt><dd>{{join .ReviewDraft.ReplyTo ", "}}</dd>{{end}}<dt>Subject</dt><dd class="draftmeta-subject">{{if .ReviewDraft.Subject}}{{.ReviewDraft.Subject}}{{else}}(no subject){{end}}</dd><dt>Attachments</dt><dd>{{if .ComposeNote}}{{.ComposeNote}}{{else}}None{{end}}</dd></dl>
 <label class="draftbody-label">Text body</label>
 <pre class="draftbody">{{if .ReviewDraft.Text}}{{.ReviewDraft.Text}}{{else}}(empty){{end}}</pre>
 {{if .ReviewDraft.HTML}}<label class="draftbody-label">HTML alternative (source)</label>
@@ -249,6 +248,7 @@ func (s *Server) renderComposeFlash(w http.ResponseWriter, r *http.Request, p mo
 	if f.Input.InboxID != "" {
 		if box, err := s.Service.Store.GetInboxInternal(r.Context(), p.AccountID, f.Input.InboxID); err == nil {
 			data.ComposeFromOptions, data.ComposeFrom = composeFromOptions(box, f.Input.FromAddress)
+			data.ComposeRecipientPolicy = composeRecipientPolicy(box)
 			data.ComposeReplyToDefault = strings.Join(box.ReplyTo, ", ")
 		}
 	}
@@ -259,6 +259,18 @@ func (s *Server) renderComposeFlash(w http.ResponseWriter, r *http.Request, p mo
 // (primary first, then managed aliases) and the one to preselect: the requested
 // address when present, otherwise the inbox default, otherwise the primary. A
 // label shows "Name <address>" when the inbox or alias has a display name.
+// composeRecipientPolicy renders the inbox's send allow list for the compose
+// page, which warns about unlisted recipients before Send. The server enforces
+// the list regardless; this only spares a person a surprise.
+func composeRecipientPolicy(box model.Inbox) string {
+	if !box.RecipientRestricted {
+		return ""
+	}
+	own := append([]string{box.Address}, box.Aliases...)
+	b, _ := json.Marshal(map[string]any{"allowed": box.AllowedRecipients, "own": own})
+	return string(b)
+}
+
 func composeFromOptions(box model.Inbox, requested string) ([]fromOption, string) {
 	label := func(addr, name string) string {
 		if name != "" {
@@ -600,24 +612,25 @@ func (s *Server) uiDraftEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	fromOptions, from := composeFromOptions(box, d.FromAddress)
 	s.render(w, r, composeBody, pageData{
-		Title:                 "Edit Draft",
-		Principal:             p,
-		CSRF:                  csrf(r),
-		Account:               acc,
-		ComposeTitle:          "Edit Draft",
-		ComposeAction:         actionWithCSRF("/ui/inboxes/"+box.ID+"/drafts/"+d.ID+"/save", csrf(r)),
-		ComposeCancel:         "/ui/inboxes/" + box.ID + "/drafts",
-		ComposeTo:             strings.Join(d.To, ", "),
-		ComposeCC:             strings.Join(d.CC, ", "),
-		ComposeBCC:            strings.Join(d.BCC, ", "),
-		ComposeReplyTo:        strings.Join(d.ReplyTo, ", "),
-		ComposeReplyToDefault: strings.Join(box.ReplyTo, ", "),
-		ComposeSubject:        d.Subject,
-		ComposeText:           d.Text,
-		ComposeNote:           note,
-		ComposeDraftID:        d.ID,
-		ComposeFrom:           from,
-		ComposeFromOptions:    fromOptions,
+		Title:                  "Edit Draft",
+		Principal:              p,
+		CSRF:                   csrf(r),
+		Account:                acc,
+		ComposeTitle:           "Edit Draft",
+		ComposeAction:          actionWithCSRF("/ui/inboxes/"+box.ID+"/drafts/"+d.ID+"/save", csrf(r)),
+		ComposeCancel:          "/ui/inboxes/" + box.ID + "/drafts",
+		ComposeTo:              strings.Join(d.To, ", "),
+		ComposeCC:              strings.Join(d.CC, ", "),
+		ComposeBCC:             strings.Join(d.BCC, ", "),
+		ComposeReplyTo:         strings.Join(d.ReplyTo, ", "),
+		ComposeReplyToDefault:  strings.Join(box.ReplyTo, ", "),
+		ComposeSubject:         d.Subject,
+		ComposeText:            d.Text,
+		ComposeNote:            note,
+		ComposeDraftID:         d.ID,
+		ComposeFrom:            from,
+		ComposeFromOptions:     fromOptions,
+		ComposeRecipientPolicy: composeRecipientPolicy(box),
 	})
 }
 
@@ -641,11 +654,14 @@ func (s *Server) uiDraftSave(w http.ResponseWriter, r *http.Request) {
 	action := r.Form.Get("action")
 	// A draft id Mammoth Mail does not hold may be a draft already placed in the
 	// connected mailbox's Drafts folder; the same save route edits it there.
+	savedFromName := ""
 	if draftID != "" {
-		if _, derr := s.Service.Store.GetDraft(r.Context(), p, draftID); derr != nil {
+		if old, derr := s.Service.Store.GetDraft(r.Context(), p, draftID); derr != nil {
 			if s.savePlacedDraftFromForm(w, r, p, box, draftID, in, action) {
 				return
 			}
+		} else if in.FromAddress == "" || strings.EqualFold(in.FromAddress, old.FromAddress) {
+			savedFromName = old.FromName
 		}
 	}
 	if action == "send" {
@@ -668,7 +684,8 @@ func (s *Server) uiDraftSave(w http.ResponseWriter, r *http.Request) {
 		if in.ReplyToMessageID == "" {
 			in.ReplyToMessageID = d.ReplyToMessageID
 		}
-		if _, err := s.Service.SendDraft(r.Context(), p, draftID, in, ""); err != nil {
+		_, err := s.Service.SendDraft(r.Context(), p, draftID, in, "")
+		if err != nil {
 			s.Log.Error("draft send: enqueue failed", "draft_id", draftID, "inbox_id", box.ID, "error", err)
 			s.uiError(w, err, 400)
 			return
@@ -677,7 +694,7 @@ func (s *Server) uiDraftSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Save draft: create or update.
-	d := model.Draft{InboxID: box.ID, FromAddress: in.FromAddress, To: in.To, CC: in.CC, BCC: in.BCC, ReplyTo: in.ReplyTo, Subject: in.Subject, Text: in.Text, HTML: in.HTML}
+	d := model.Draft{InboxID: box.ID, FromAddress: in.FromAddress, FromName: savedFromName, To: in.To, CC: in.CC, BCC: in.BCC, ReplyTo: in.ReplyTo, Subject: in.Subject, Text: in.Text, HTML: in.HTML}
 	if draftID != "" {
 		d.ID = draftID
 		d, err = s.Service.Store.UpdateDraft(r.Context(), p, d)
@@ -827,11 +844,6 @@ func (s *Server) uiOutboxDelete(w http.ResponseWriter, r *http.Request) {
 		s.Service.Hub.Publish(*ev)
 	}
 	http.Redirect(w, r, "/ui/inboxes/"+box.ID+"/outbox?notice=Message+removed", 303)
-}
-
-func (s *Server) draftAttachmentPath() string {
-	id := idgen.New("dat")
-	return filepath.Join(s.Service.Config.DataDir, "drafts", id[4:6], id[6:8], id+".bin")
 }
 
 // ownsPhysicalFolders reports whether the mailbox has real folders the
@@ -1433,16 +1445,17 @@ func (s *Server) uiCompose(w http.ResponseWriter, r *http.Request) {
 	acc, _ := s.Service.Store.GetAccount(r.Context(), p.AccountID)
 	fromOptions, from := composeFromOptions(box, "")
 	s.render(w, r, composeBody, pageData{
-		Title:                 "Compose",
-		Principal:             p,
-		CSRF:                  csrf(r),
-		Account:               acc,
-		ComposeTitle:          "New message",
-		ComposeAction:         actionWithCSRF("/ui/inboxes/"+box.ID+"/send", csrf(r)),
-		ComposeCancel:         "/ui/inboxes/" + box.ID,
-		ComposeFrom:           from,
-		ComposeFromOptions:    fromOptions,
-		ComposeReplyToDefault: strings.Join(box.ReplyTo, ", "),
+		Title:                  "Compose",
+		Principal:              p,
+		CSRF:                   csrf(r),
+		Account:                acc,
+		ComposeTitle:           "New message",
+		ComposeAction:          actionWithCSRF("/ui/inboxes/"+box.ID+"/send", csrf(r)),
+		ComposeCancel:          "/ui/inboxes/" + box.ID,
+		ComposeFrom:            from,
+		ComposeFromOptions:     fromOptions,
+		ComposeRecipientPolicy: composeRecipientPolicy(box),
+		ComposeReplyToDefault:  strings.Join(box.ReplyTo, ", "),
 	})
 }
 
@@ -1465,6 +1478,10 @@ func (s *Server) uiComposeSend(w http.ResponseWriter, r *http.Request) {
 		d := model.Draft{InboxID: box.ID, FromAddress: in.FromAddress, To: in.To, CC: in.CC, BCC: in.BCC, ReplyTo: in.ReplyTo, Subject: in.Subject, Text: in.Text, HTML: in.HTML}
 		if id := r.Form.Get("draft_id"); id != "" {
 			d.ID = id
+			if old, derr := s.Service.Store.GetDraft(r.Context(), p, id); derr == nil &&
+				(in.FromAddress == "" || strings.EqualFold(in.FromAddress, old.FromAddress)) {
+				d.FromName = old.FromName
+			}
 			d, err = s.Service.Store.UpdateDraft(r.Context(), p, d)
 		} else {
 			d, err = s.Service.Store.CreateDraft(r.Context(), p, d)
@@ -1523,6 +1540,7 @@ func (s *Server) composeMessage(w http.ResponseWriter, r *http.Request, kind str
 	if b, err := s.Service.Store.GetInboxInternal(r.Context(), p.AccountID, m.InboxID); err == nil {
 		box = b
 		data.ComposeFromOptions, data.ComposeFrom = composeFromOptions(box, "")
+		data.ComposeRecipientPolicy = composeRecipientPolicy(box)
 		data.ComposeReplyToDefault = strings.Join(box.ReplyTo, ", ")
 	}
 	switch kind {

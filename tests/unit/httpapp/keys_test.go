@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/dellarb/mammothmail/internal/store"
 )
 
 func TestHermesEnvBlock(t *testing.T) {
@@ -78,7 +80,7 @@ func TestDashboardRendersKeyDialog(t *testing.T) {
 			t.Fatalf("Hermes guide contains unsupported remedy %q", unwanted)
 		}
 	}
-	for _, want := range []string{"Clients", `id="key-dialog"`, `id="key-form"`, `id="key-result"`, `id="key-copy"`, `data-type="hermes"`, "Hermes relay", "Add client", `data-inbox-tab="connectors"`, `id="inbox-connectors-list"`, `id="key-openclaw-alpha"`, `id="key-hermes-guide"`} {
+	for _, want := range []string{"Clients", `id="key-dialog"`, `id="key-form"`, `id="key-result"`, `id="key-copy"`, `data-type="hermes"`, "Hermes relay", "Add client", `data-inbox-tab="connectors"`, `id="inbox-connectors-list"`, `id="key-openclaw-beta"`, "<b>Beta.</b> The plugin and the connector are still being tested", `id="key-hermes-guide"`, "openclaw plugins install clawhub:@mammothmail/openclaw --accept-capabilities"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("dashboard missing %q", want)
 		}
@@ -96,6 +98,14 @@ func TestDashboardRendersKeyDialog(t *testing.T) {
 	if strings.Contains(body, "key-copy-note") {
 		t.Fatal("dashboard still renders the obsolete key-copy-note paragraph")
 	}
+	// The OpenClaw note carries the beta wording, and neither it nor the
+	// finish screen states a plugin version, so the copy cannot drift from
+	// the published package.
+	for _, unwanted := range []string{"Early alpha", `id="key-openclaw-alpha"`, "@mammothmail/openclaw 0.", "mammothmail-openclaw-0."} {
+		if strings.Contains(body, unwanted) {
+			t.Fatalf("dashboard contains stale OpenClaw wording %q", unwanted)
+		}
+	}
 	if !strings.Contains(body, `id="inbox-auto-trash"`) || !strings.Contains(body, `id="inbox-connectors-form"`) {
 		t.Fatal("inbox-level delivery settings are missing from inbox settings")
 	}
@@ -112,7 +122,7 @@ func TestDashboardRendersKeyDialog(t *testing.T) {
 		!strings.Contains(asset, "connector-config-row") ||
 		!strings.Contains(asset, "inboxSaveButton.setAttribute('form', editing ? 'inbox-connector-edit-form' : 'inbox-edit-form')") ||
 		!strings.Contains(asset, "showInboxSubview") ||
-		!strings.Contains(asset, "openclawAlpha.hidden = sel.value !== 'openclaw'") ||
+		!strings.Contains(asset, "openclawBeta.hidden = sel.value !== 'openclaw'") ||
 		// The Hermes guide carries the .env path, the replace-not-append trap and
 		// the restart, so it must render for a Hermes creation and stay hidden for
 		// every other kind.
@@ -121,6 +131,28 @@ func TestDashboardRendersKeyDialog(t *testing.T) {
 	}
 	if !strings.Contains(appStylesheet(t, h), "#key-dialog #key-form>.dialog-actions") {
 		t.Fatal("app.css missing the key dialog sticky-actions layout")
+	}
+	// The role matrix must stay reachable: the address column wraps while the
+	// Domain send and role controls keep their width, and the catch-all icon is
+	// moved after the address, so neither a long address nor a domain on the
+	// sending inbox can push the None/Read/Assistant/Owner controls off screen.
+	keyCSS := appStylesheet(t, h)
+	for _, rule := range []string{
+		".key-matrix td.domain-inbox svg{float:right",
+		".key-matrix .seg label{flex:0 0 auto;white-space:nowrap}",
+		".key-matrix-domainsend-spacer{flex:0 0 auto;white-space:nowrap}",
+	} {
+		if !strings.Contains(keyCSS, rule) {
+			t.Fatalf("app.css missing role-matrix layout rule %q", rule)
+		}
+	}
+	// Standalone inboxes carry their address in a data attribute (an address is
+	// not valid text in a template action) and render it from app.js, so a
+	// regression that drops either half leaves those rows nameless. The seeded
+	// fixture has no standalone inbox, so that half is covered by
+	// TestDashboardRoleMatrixStandaloneAddress.
+	if !strings.Contains(asset, "td.domain-inbox[data-inbox-address]") {
+		t.Fatal("app.js does not fill the standalone inbox address cells")
 	}
 	if strings.Contains(body, "<h2>Hermes Relay</h2>") {
 		t.Fatal("standalone Hermes Relay card should be removed")
@@ -282,5 +314,50 @@ func TestKeyFlashRendersCopyButton(t *testing.T) {
 				t.Fatal("refresh exposed the one-time key again")
 			}
 		})
+	}
+}
+
+// TestDashboardRoleMatrixStandaloneAddress covers the standalone half of the
+// key dialog's role matrix: those rows are not under a domain, so their address
+// cell comes from data-inbox-address (an address is not valid text in a
+// template action) rather than from the template, and app.js renders it.
+func TestDashboardRoleMatrixStandaloneAddress(t *testing.T) {
+	t.Parallel()
+	svc, h, u, _, _ := httpFixture(t)
+	box, err := svc.Store.CreateStandaloneInbox(context.Background(), u.AccountID, store.StandaloneCreate{Address: "benlinux@agent.xiat.net"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie, _ := uiSession(t, svc, u.ID)
+	req := httptest.NewRequest("GET", "/", nil)
+	req.AddCookie(cookie)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("dashboard %d", rr.Code)
+	}
+	body := rr.Body.String()
+	start := strings.Index(body, `tbody data-standalone="1"`)
+	if start < 0 {
+		t.Fatal("role matrix has no standalone inbox group")
+	}
+	group := body[start:]
+	if end := strings.Index(group, "</tbody>"); end >= 0 {
+		group = group[:end]
+	}
+	if len(group) > 4000 {
+		t.Fatalf("standalone group runs past its own table (%d bytes)", len(group))
+	}
+	// The row's radio names carry the inbox id, and its address cell carries the
+	// address as data. The address must not sit bare in the cell: a hidden input
+	// or a text node there would mean the cell rendered something of its own.
+	if !strings.Contains(group, `name="role_`+box.ID+`"`) {
+		t.Fatalf("standalone group missing the row for %s", box.ID)
+	}
+	if !strings.Contains(group, `data-inbox-address="benlinux@agent.xiat.net"`) {
+		t.Fatal("standalone inbox row carries no address")
+	}
+	if strings.Contains(group, ">benlinux@agent.xiat.net<") {
+		t.Fatal("standalone inbox address is rendered inside the template instead of from data-inbox-address")
 	}
 }

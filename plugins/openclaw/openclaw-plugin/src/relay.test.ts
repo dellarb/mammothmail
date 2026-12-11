@@ -8,7 +8,23 @@ import { MammothMailRelay, relayBearer, websocketUrl } from "../src/relay.js";
 
 test("websocketUrl maps http(s) to ws(s) and keeps only the relay path", () => {
   assert.equal(websocketUrl("https://mail.example.com"), "wss://mail.example.com/relay");
-  assert.equal(websocketUrl("http://mail.example.com:8081/base/"), "ws://mail.example.com:8081/relay");
+  assert.equal(websocketUrl("http://127.0.0.1:8081/base/"), "ws://127.0.0.1:8081/relay");
+});
+
+// Defence in depth: even a caller that skipped normalizeBaseUrl must never get
+// a plaintext socket to a remote host carrying the relay bearer.
+test("websocketUrl refuses a plaintext remote base URL", () => {
+  for (const value of [
+    "http://mail.example.com",
+    "http://mail.example.com:8081",
+    "http://192.168.1.10:8080/base",
+    "ws://mail.example.com",
+    "wss://mail.example.com",
+  ]) {
+    assert.throws(() => websocketUrl(value), /https|loopback/iu, `${value} was accepted`);
+  }
+  assert.equal(websocketUrl("https://mail.example.com:8443/base"), "wss://mail.example.com:8443/relay");
+  assert.equal(websocketUrl("http://localhost:8081"), "ws://localhost:8081/relay");
 });
 
 // The relay bearer must stay byte-compatible with internal/hermesrelay:

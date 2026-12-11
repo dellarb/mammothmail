@@ -3,8 +3,6 @@ package httpapp
 import (
 	"context"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/dellarb/mammothmail/internal/app"
@@ -17,16 +15,20 @@ import (
 // shape (filename, content_type, base64 content) so an agent can create a
 // draft, submit it for approval, or send it in a single request.
 type draftWriteInput struct {
-	// ID, FromName and Status are accepted (and ignored on create) for
-	// compatibility with the former model.Draft request body, which these
-	// endpoints decoded before. DisallowUnknownFields would otherwise reject
-	// clients that still send them.
-	ID               string `json:"id,omitempty"`
-	Status           string `json:"status,omitempty"`
-	FromName         string `json:"from_name,omitempty"`
-	InboxID          string `json:"inbox_id,omitempty"`
-	ReplyToMessageID string `json:"reply_to_message_id,omitempty"`
-	FromAddress      string `json:"from_address,omitempty"`
+	// ID and Status are accepted (and ignored on create) for compatibility
+	// with the former model.Draft request body, which these endpoints decoded
+	// before. DisallowUnknownFields would otherwise reject clients that still
+	// send them.
+	ID     string `json:"id,omitempty"`
+	Status string `json:"status,omitempty"`
+	// FromName is an optional per-message From display name. It is a pointer
+	// so a patch can tell "absent" (keep the draft's stored name) from an
+	// explicit empty string (clear back to the resolved alias/inbox name).
+	// The store honours it only when the inbox allows custom From names.
+	FromName         *string `json:"from_name,omitempty"`
+	InboxID          string  `json:"inbox_id,omitempty"`
+	ReplyToMessageID string  `json:"reply_to_message_id,omitempty"`
+	FromAddress      string  `json:"from_address,omitempty"`
 	// Sender is an alias for FromAddress on the draft endpoints, matching the
 	// send/reply field name for the same concept.
 	Sender      string               `json:"sender,omitempty"`
@@ -72,6 +74,7 @@ func draftFromInput(in draftWriteInput) model.Draft {
 		InboxID:          in.InboxID,
 		ReplyToMessageID: in.ReplyToMessageID,
 		FromAddress:      from,
+		FromName:         derefString(in.FromName),
 		To:               derefStrings(in.To),
 		CC:               derefStrings(in.CC),
 		BCC:              derefStrings(in.BCC),
@@ -93,11 +96,20 @@ func patchDraft(in draftWriteInput, old model.Draft) model.Draft {
 		d.ReplyToMessageID = in.ReplyToMessageID
 	}
 	// sender is an alias for from_address; an explicit from_address wins.
+	oldFromAddress := d.FromAddress
 	switch {
 	case in.FromAddress != "":
 		d.FromAddress = in.FromAddress
 	case in.Sender != "":
 		d.FromAddress = in.Sender
+	}
+	if in.FromName != nil {
+		d.FromName = *in.FromName
+	} else if d.FromAddress != oldFromAddress {
+		// The sender identity changed without a new name: do not carry the old
+		// address's custom name onto the new one. The store re-resolves the
+		// new sender's alias/inbox name.
+		d.FromName = ""
 	}
 	if in.To != nil {
 		d.To = derefStrings(in.To)
@@ -123,45 +135,8 @@ func patchDraft(in draftWriteInput, old model.Draft) model.Draft {
 	return d
 }
 
-// persistDraftAttachments writes each uploaded attachment to disk and records
-// it against the draft. On any failure it removes the files and rows written
-// during this call so a partial upload neither leaks storage nor leaves a
-// corrupt draft.
 func (s *Server) persistDraftAttachments(ctx context.Context, p model.Principal, draftID string, atts []app.SendAttachment) ([]model.DraftAttachment, error) {
-	out := make([]model.DraftAttachment, 0, len(atts))
-	type persisted struct {
-		rec  model.DraftAttachment
-		path string
-	}
-	written := make([]persisted, 0, len(atts))
-	cleanup := func() {
-		for _, w := range written {
-			if _, derr := s.Service.Store.DeleteDraftAttachment(ctx, p, draftID, w.rec.ID); derr == nil {
-				_ = os.Remove(w.path)
-			}
-		}
-	}
-	for _, a := range atts {
-		rawPath := s.draftAttachmentPath()
-		if err := os.MkdirAll(filepath.Dir(rawPath), 0o700); err != nil {
-			cleanup()
-			return nil, err
-		}
-		if err := os.WriteFile(rawPath, a.Content, 0o600); err != nil {
-			cleanup()
-			return nil, err
-		}
-		rel, _ := filepath.Rel(s.Service.Config.DataDir, rawPath)
-		rec, err := s.Service.Store.AddDraftAttachment(ctx, p, draftID, model.DraftAttachment{Filename: a.Filename, ContentType: a.ContentType, Size: int64(len(a.Content)), RawPath: filepath.ToSlash(rel)})
-		if err != nil {
-			_ = os.Remove(rawPath)
-			cleanup()
-			return nil, err
-		}
-		written = append(written, persisted{rec: rec, path: rawPath})
-		out = append(out, rec)
-	}
-	return out, nil
+	return s.Service.PersistDraftAttachments(ctx, p, draftID, atts)
 }
 
 func derefString(v *string) string {

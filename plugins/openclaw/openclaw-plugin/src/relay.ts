@@ -9,6 +9,7 @@
  * is acked only after the inbound handler resolves.
  */
 import crypto from "node:crypto";
+import { isLoopbackHost } from "./accounts.js";
 import type { MammothMailInboundEvent, RelayFrame } from "./types.js";
 
 export type MammothMailRelayOptions = {
@@ -49,9 +50,23 @@ const HEARTBEAT_INTERVAL_MS = 20_000;
 const COMPLETED_TTL_MS = 10 * 60_000;
 const MAX_COMPLETED = 1024;
 
-/** Builds the relay WebSocket URL for a Mammoth Mail base URL. */
+/**
+ * Builds the relay WebSocket URL for a Mammoth Mail base URL.
+ *
+ * normalizeBaseUrl already refuses plaintext remote base URLs, but this check
+ * is repeated here so no caller can put the relay bearer, inbound mail events
+ * or outbound replies on an unencrypted socket by bypassing it.
+ */
 export function websocketUrl(baseUrl: string): string {
   const url = new URL(baseUrl);
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new Error(`mammothmail: relay base URL must use https://, got ${url.protocol}`);
+  }
+  if (url.protocol === "http:" && !isLoopbackHost(url.hostname)) {
+    throw new Error(
+      "mammothmail: refusing a plaintext relay socket to a remote host; use an https:// base URL (http:// is only allowed for loopback development)",
+    );
+  }
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.pathname = "/relay";
   url.search = "";

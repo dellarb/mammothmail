@@ -96,13 +96,24 @@ func TestUpgradeBackfillsUnfiledSentPlacements(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `DROP INDEX IF EXISTS idx_messages_unread`); err != nil {
 		t.Fatal(err)
 	}
+	for _, col := range []string{"allowed_recipients_json", "recipient_restricted", "recipient_violation"} {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE inboxes DROP COLUMN `+col); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := db.ExecContext(ctx, `ALTER TABLE inboxes DROP COLUMN reply_to_json`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ExecContext(ctx, `ALTER TABLE drafts DROP COLUMN reply_to_json`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version IN ('003','004','005','006','007')`); err != nil {
+	if _, err := db.ExecContext(ctx, `DROP TABLE smtp_clients`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `ALTER TABLE inboxes DROP COLUMN allow_custom_from_name`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version IN ('003','004','005','006','007','008','009','010')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {

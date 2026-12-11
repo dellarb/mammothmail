@@ -1231,11 +1231,17 @@ GET  /v1/send-requests?inbox={id}&active=true
   first. Editing a rejected draft returns it to `draft`.
 - `approve` authorizes the exact frozen draft and enqueues it through the
   normal outbound flow. `reject` stores optional feedback and leaves the draft
-  editable.
+  editable. The API key that submitted the request gets
+  `403 approval_needs_person` if it tries to approve via `/approve` or pending
+  `/send`. A browser session established with that key is also refused.
 - An Owner's direct `POST /v1/drafts/{id}/send` on a pending request follows the
   same fingerprint-checked approval flow and sends only the stored draft. The
   web compose/save Send action returns `409` for a pending draft; use its Review
   Draft approval action instead. Unsaved edits cannot authorize different content.
+- When the inbox's send allow list is enabled, submitting or sending a draft
+  with an unlisted recipient returns `403 recipient_not_allowed`. Approval
+  checks the current list before enqueueing, including for email approvals.
+  A request blocked after submission stays pending until it is resolved.
 - Approval and delivery are separate: approval enqueues a pending message;
   `delivery_status` moves `none` → `pending` → `sent`/`failed`.
 - If the inbox has a configured `approver_email`, `request-send` is external:
@@ -1364,14 +1370,18 @@ least one recipient, `subject` must be non-empty, and at least one of `text` or
 `html` must be non-empty. `sender`,
 `from`, `cc`, `bcc`, `reply_to` and `attachments` are optional. `sender` selects the From
 identity; `from` selects an inbox and is not a From identity.
+The connected Gmail adapter rejects `bcc` on sends, including sends from
+approved local drafts. A queued message with Bcc fails if its provider at
+delivery time is Gmail.
 
 `reply_to` (optional, a single address or an array of at most 5) sets the
-message's `Reply-To` header for this message only, so replies go there instead
-of to the From address. Reply-To is not an authenticated identity, so unlike
-`sender` it may be any valid address on any domain and needs no alias or DNS
-setup; it does not affect SPF, DKIM or DMARC alignment. An unparseable address
-is rejected with `400`. Brevo accepts only one Reply-To address, so a message
-with several fails permanently on a Brevo connector.
+message's `Reply-To` header. When omitted or empty, the inbox's default Reply-To
+is used if set; otherwise replies go to the From address. Reply-To is not an
+authenticated identity, so unlike `sender` it may be any valid address on any
+domain and needs no alias or DNS setup; it does not affect SPF, DKIM or DMARC
+alignment. An unparseable address is rejected with `400`. Brevo accepts only
+one Reply-To address, so a message with several fails permanently on a Brevo
+connector.
 
 Common failures use the JSON error envelope with a stable `code`:
 
@@ -1384,8 +1394,14 @@ Common failures use the JSON error envelope with a stable `code`:
 `sender` (optional) selects the From identity: the inbox's primary address or
 one of its aliases. When it is an alias on another domain, the sending provider
 is resolved from that alias domain's configuration. The From display name is the
-alias's `alias_names` entry, falling back to the inbox `display_name`. An
-address that is neither the primary nor an alias is rejected with `403`. Omit
+alias's `alias_names` entry, falling back to the inbox `display_name`.
+`from_name` (optional) overrides that display name for this message only, but
+only when the inbox has `allow_custom_from_name` enabled (see PATCH
+`/v1/inboxes/{id}`); otherwise it is ignored. An invalid `from_name` (control
+characters, or over 128 characters) is rejected with `400` on an inbox that
+allows custom names. The same field is accepted on reply, forward and draft
+writes. An address that is neither the primary nor an alias is rejected with
+`403`. Omit
 `sender` to send from the inbox primary (or its `default_sender`, when set for
 UI compose).
 
@@ -2040,7 +2056,7 @@ Generated from `internal/apispec`; do not edit by hand.
 | GET | /v1/inboxes | List inboxes | read |
 | POST | /v1/inboxes | Create an inbox (Admin) | admin |
 | GET | /v1/inboxes/{id} | Get an inbox | read |
-| PATCH | /v1/inboxes/{id} | Update an inbox (display_name, enabled, allowed_senders, sender_restricted, approver_email, aliases, alias_names, default_sender, reply_to, trash_retention_days, storage_quota_bytes, auto_mark_read_on_delivery, auto_trash_after_delivery_hours, delivery_trigger) | owner |
+| PATCH | /v1/inboxes/{id} | Update an inbox (display_name, allow_custom_from_name, enabled, allowed_senders, sender_restricted, allowed_recipients, recipient_restricted, recipient_violation, approver_email, aliases, alias_names, default_sender, reply_to, trash_retention_days, storage_quota_bytes, auto_mark_read_on_delivery, auto_trash_after_delivery_hours, delivery_trigger) | owner |
 | DELETE | /v1/inboxes/{id} | Delete an inbox (Admin) | admin |
 | POST | /v1/inboxes/{id}/trash/empty | Empty an inbox's Trash (Assistant/Owner) | assistant |
 

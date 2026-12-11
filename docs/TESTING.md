@@ -45,8 +45,16 @@ make fmt         # gofmt -w (rewrites files; not the gate)
 | `vet` | `go vet ./...` |
 | `fmt` | `gofmt -l cmd internal tests dialmx` (fails on output) |
 | `lint` | `staticcheck -checks U1000 ./...` (dead code; fails on output) |
-| `js` | All eleven `tests/*.cjs` interaction checks |
+| `js` | All sixteen `tests/*.cjs` interaction checks (same set in `tests/run.sh` and CI) |
 | `smoke` | slow gated tests with `MAIL_SMOKE=1` |
+
+Fuzz targets live beside the parsers they drive (`tests/unit/mailparse`,
+`tests/unit/mxwire`, and in-package `internal/ws`): their seed corpora run as
+ordinary unit tests, so the parsers get continuous smoke coverage of malformed
+input. Longer fuzzing is manual and advisory, e.g.
+`./mammothmail-go.sh test -run Fuzz -fuzz FuzzParseBytes -fuzztime 60s ./tests/unit/mailparse/`.
+CI's unit step also writes a coverage profile (`ci-logs/cover.out`, advisory
+only, like the deadcode log) summarised into `ci-logs/unit.log`.
 
 The `smoke` tier holds tests that are valuable but expensive, so they are **not**
 in the default preset:

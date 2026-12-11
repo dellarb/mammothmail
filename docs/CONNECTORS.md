@@ -7,6 +7,7 @@ Connectors give AI agents and applications access to inboxes. Set them up from a
 | Connector | Use it for |
 | --- | --- |
 | **API key** | Scripts, applications, and agents using the REST API |
+| **SMTP** | Applications that submit outgoing mail using SMTP |
 | **Hermes Relay** | Live email delivery and replies through Hermes |
 | **OpenClaw** | Live email delivery and replies through OpenClaw |
 | **Webhook** | Push new email to your own HTTPS endpoint |
@@ -27,6 +28,39 @@ An Assistant's request to send depends on the inbox's authoring mode:
 An inbox sender allow list reduces who can reach an agent, but is not proof of sender identity. Email sender addresses can be spoofed. Treat incoming email as untrusted input.
 
 In **Connectors**, you can also enable **mark read on delivery** and **move to Trash after delivery**. Both are off by default. The default trigger waits for every connector present when the message arrived; choose *any* if the first successful delivery is sufficient. API-key reads do not count as connector delivery.
+
+## SMTP clients
+
+With [SMTP submission](SELFHOSTING.md#smtp-submission) running (the default), open
+**Clients → Add client → SMTP**. Choose an inbox and role. Copy the host,
+port, encryption mode, username, and one-time password to your application.
+Open the client's gear menu to see its inbox, change its role, or rotate its
+password. The delete button in the Clients list revokes the login.
+
+TLS is optional by design so applications on trusted private networks can
+connect without certificate management. On a shared private Docker network,
+use the Mammoth Mail service name and port 587 with encryption set to None
+if the client supports it. Authentication is still mandatory and each login
+is scoped to one inbox and role. Plaintext does not encrypt credentials or
+messages; use STARTTLS with TLS required for public or untrusted connections,
+or if your client requires encryption. See the [SMTP deployment guide](SELFHOSTING.md#smtp-submission).
+
+An Owner submission enters the outbox. An Assistant submission follows
+the inbox's approval or remote Drafts settings. The SMTP response confirms
+the handoff. Later delivery failures appear in the outbox. Recipient
+addresses are not checked against your inboxes at submission: delivery
+follows the domain's sending connector, so mail to an address on your own
+domain that has no inbox here may be delivered externally where the domain
+is split-hosted, or bounce at the provider.
+
+Use the connected address for a connected inbox, or a primary address or
+registered alias for a domain inbox. The message's From must match the
+envelope sender. Mammoth Mail uses the SMTP envelope for delivery and
+applies the inbox's recipient policy. Use a subject, a body, and at least
+one visible To recipient in the envelope. Text, HTML, and regular
+attachments are supported. Sends through the connected Gmail adapter reject
+Bcc because Gmail derives recipients from the supplied message headers.
+Remote draft handoffs can retain Bcc for the connected mail client.
 
 ## API keys
 
@@ -126,17 +160,39 @@ Hermes Relay receives and replies to existing threads. It cannot start a new out
 
 ## OpenClaw
 
-The OpenClaw connector is an early alpha: the plugin and the connector are in
-the early stages of testing, so expect rough edges and please report what breaks.
+The OpenClaw connector is in beta: the plugin and the connector are still
+being tested, so expect rough edges and please report what breaks.
 
-The OpenClaw channel plugin is included in this repository but is not yet published to npm or ClawHub. Install it on the OpenClaw host first:
+**Prerequisites:** a running Mammoth Mail server reachable over HTTPS, with an
+inbox to connect; an OpenClaw host on Node 24.16 or later (supported 24.x or
+26.x ranges); and the plugin installed on that host first.
+
+For normal use, install the plugin from ClawHub on the OpenClaw host first.
+The plugin is published on ClawHub as `@mammothmail/openclaw`; npm is
+not used for this plugin yet.
+
+```bash
+openclaw plugins install clawhub:@mammothmail/openclaw --accept-capabilities
+```
+
+Use the explicit `clawhub:` source: it works on released OpenClaw builds and
+on newer ones, while the bare `openclaw plugins install @mammothmail/openclaw`
+only works on builds that default to ClawHub.
+
+To upgrade, rerun the install command above to move to the latest version.
+
+**Development route — building from source.** For people working on the
+plugin, build it from this repository instead:
 
 ```bash
 cd plugins/openclaw/openclaw-plugin
 npm ci && npm run setup:sdk && npm run build
 npm pack --pack-destination /tmp
-openclaw plugins install npm-pack:/tmp/mammothmail-openclaw-0.1.0.tgz --accept-capabilities --force
+openclaw plugins install npm-pack:/tmp/mammothmail-openclaw-*.tgz --accept-capabilities --force
 ```
+
+Remove any older `mammothmail-openclaw-*.tgz` files from `/tmp` first if you
+have them, so the glob picks the tarball you just packed.
 
 The build uses a pinned OpenClaw SDK from a separate host installation.
 To build against an existing npm-installed OpenClaw host, set
@@ -144,13 +200,17 @@ To build against an existing npm-installed OpenClaw host, set
 
 The plugin requires Node 24.16 or later in the supported 24.x or 26.x ranges. OpenClaw also requires `--force` when installing from a local directory or `npm-pack:` package.
 
-In Mammoth Mail, choose **Add Connector → OpenClaw**, then **One-time code**. Run the generated command on the OpenClaw host:
+**Security.** The Mammoth Mail base URL must be `https://` for any remote host; plaintext `http://` is accepted only for loopback development (`127.0.0.1`, `[::1]` or `localhost`), because the relay bearer, inbound mail events and outbound replies all travel over it — as does the one-time code claim. The inbox sender allow list is the primary gate for who can reach the agent; the optional OpenClaw-side `allowFrom` is a second, narrower gate. Email `From` is caller-asserted and can be spoofed, so an allow list is not proof of sender identity; treat incoming email as untrusted input. Keep the relay `secret` (and any live one-time code) out of version control.
+
+### Quickstart
+
+In Mammoth Mail, choose **Add Connector → OpenClaw**, then **One-time code**. Choose the inbox and the outbound authority: **Owner** sends and replies directly, **Assistant** drafts for approval (see [Permissions and approvals](#permissions-and-approvals) above). Run the generated command on the OpenClaw host:
 
 ```bash
 openclaw channels add --channel mammothmail --code https://mail.example.com/#<one-time-code>
 ```
 
-The plugin must be installed first. The code is single-use and expires after 15 minutes. The setup screen also offers a manual configuration block.
+The plugin must be installed first. The code is single-use and expires after 15 minutes.
 
 Generating a one-time code does not create a delivery connector until the host
 redeems it. Unredeemed, unexpired codes appear under **Pending setup codes** in
@@ -167,7 +227,40 @@ One-time code**; cancel any previous, still-valid code you no longer need.
 
 OpenClaw receives mail and replies using the same relay transport as Hermes, with its own connector identity and delivery log.
 
+### Advanced configuration
+
+For manual setup, multiple inboxes, or sender gating and routing, use the manual configuration block instead of a one-time code. The setup screen also offers a manual configuration block; it generates a `channels.mammothmail` block for the chosen inbox and role:
+
+```json5
+{
+  "channels": {
+    "mammothmail": {
+      "enabled": true,
+      "baseUrl": "https://<mail-host>",
+      "gatewayId": "<gateway-id>",
+      "secret": "<relay-secret>"
+    }
+  }
+}
+```
+
+`baseUrl`, `gatewayId` and `secret` are required together. Instead of a
+single account, an `accounts` object can carry one or more named accounts,
+each with its own required `baseUrl`, `gatewayId` and `secret`. Optional
+fields (`enabled`, default `true`; `name`) sit alongside them, and
+`allowFrom` (sender addresses, `"*"` or specific), `dmPolicy` (`allowlist`
+default, `open`, `pairing`) and `agentId` (route this inbox to a specific
+agent) are per-account, set inside each account's block.
+
+**Limits:** replies to existing threads only. It cannot start a new outbound email over the relay; use the REST API with an API key (`/v1/send`) for that. The channel is not markdown capable.
+
 OpenClaw's “Learned” notice needs OpenClaw-side configuration; the Hermes settings above do not fix it.
+
+### Troubleshooting
+
+- **Expired code:** codes are single-use and expire after 15 minutes. Generate a new one with **Add Connector → OpenClaw → One-time code**.
+- **"Never connected" after redemption:** check the gateway log and refresh the page. Connection history is not delivery proof; use the delivery log for outcomes.
+- **Remote `http://` refused:** use an `https://` base URL for any remote host; `http://` is accepted only for loopback.
 
 ## Webhooks
 

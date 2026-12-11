@@ -341,6 +341,7 @@ func TestMXReceiverIncludedAdvancedSettings(t *testing.T) {
 		{Mode: app.MXModeIncluded, RequireTLS: boolPtr(true)},                       // require without cert
 		{Mode: app.MXModeIncluded, MaxStagingBytes: 1024, MaxMessageBytes: 2 << 20}, // staging < message
 		{Mode: app.MXModeIncluded, DNSTimeoutSeconds: -1},                           // negative timeout
+		{Mode: app.MXModeIncluded, ReadTimeoutSeconds: 18446744074},                 // timeout overflowing a duration
 		// Above the core ingest cap (testService sets 5 MiB).
 		{Mode: app.MXModeIncluded, MaxMessageBytes: 6 << 20},
 		// Cert+key larger than the control frame can deliver.

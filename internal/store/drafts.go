@@ -4,12 +4,41 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 
 	"github.com/dellarb/mammothmail/internal/idgen"
 	"github.com/dellarb/mammothmail/internal/limits"
 	"github.com/dellarb/mammothmail/internal/mailparse"
 	"github.com/dellarb/mammothmail/internal/model"
 )
+
+// draftFromName resolves the display name a draft stores for its chosen
+// sender. A caller-supplied name (from_name) is honoured only when the inbox
+// allows custom From names; otherwise the resolved alias/inbox name stands
+// and the supplied value is ignored (never an error: ignoring matches the
+// behaviour before custom names existed). When allowed, the supplied name
+// is validated so a stored draft can never carry a header-breaking value
+// into the approval fingerprint or the eventual send.
+func draftFromName(ctx context.Context, q senderQueryer, accountID, inboxID, supplied, fallback string) (string, error) {
+	if strings.TrimSpace(supplied) == "" {
+		return fallback, nil
+	}
+	var allow int
+	if err := q.QueryRowContext(ctx, `SELECT allow_custom_from_name FROM inboxes WHERE id=? AND account_id=?`, inboxID, accountID).Scan(&allow); err != nil {
+		return "", err
+	}
+	if allow == 0 {
+		return fallback, nil
+	}
+	name, err := NormalizeCustomFromName(supplied)
+	if err != nil {
+		return "", err
+	}
+	if name == "" {
+		return fallback, nil
+	}
+	return name, nil
+}
 
 func (s *Store) CreateDraft(ctx context.Context, p model.Principal, d model.Draft) (model.Draft, error) {
 	if !p.CanAssist(d.InboxID) {
@@ -27,6 +56,10 @@ func (s *Store) CreateDraft(ctx context.Context, p model.Principal, d model.Draf
 	if err != nil {
 		return model.Draft{}, err
 	}
+	fromName, err := draftFromName(ctx, tx, p.AccountID, d.InboxID, d.FromName, from.Name)
+	if err != nil {
+		return model.Draft{}, err
+	}
 	if d.ReplyTo, err = mailparse.CleanReplyTo(d.ReplyTo); err != nil {
 		return model.Draft{}, err
 	}
@@ -40,11 +73,11 @@ func (s *Store) CreateDraft(ctx context.Context, p model.Principal, d model.Draf
 	}
 	id := idgen.New("drf")
 	now := nowText()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO drafts(id,account_id,inbox_id,reply_to_message_id,from_address,from_name,to_json,cc_json,bcc_json,reply_to_json,subject,text_body,html_body,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, p.AccountID, d.InboxID, d.ReplyToMessageID, from.Address, from.Name, jsonString(d.To), jsonString(d.CC), jsonString(d.BCC), jsonString(d.ReplyTo), d.Subject, d.Text, d.HTML, model.DraftStatusDraft, now, now); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO drafts(id,account_id,inbox_id,reply_to_message_id,from_address,from_name,to_json,cc_json,bcc_json,reply_to_json,subject,text_body,html_body,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, p.AccountID, d.InboxID, d.ReplyToMessageID, from.Address, fromName, jsonString(d.To), jsonString(d.CC), jsonString(d.BCC), jsonString(d.ReplyTo), d.Subject, d.Text, d.HTML, model.DraftStatusDraft, now, now); err != nil {
 		return model.Draft{}, err
 	}
 	d.FromAddress = from.Address
-	d.FromName = from.Name
+	d.FromName = fromName
 	if err := tx.Commit(); err != nil {
 		return model.Draft{}, err
 	}
@@ -284,6 +317,10 @@ func (s *Store) UpdateDraft(ctx context.Context, p model.Principal, d model.Draf
 	if err != nil {
 		return model.Draft{}, err
 	}
+	fromName, err := draftFromName(ctx, tx, p.AccountID, d.InboxID, d.FromName, from.Name)
+	if err != nil {
+		return model.Draft{}, err
+	}
 	if d.ReplyTo, err = mailparse.CleanReplyTo(d.ReplyTo); err != nil {
 		return model.Draft{}, err
 	}
@@ -317,11 +354,11 @@ func (s *Store) UpdateDraft(ctx context.Context, p model.Principal, d model.Draf
 		}
 	}
 	now := nowText()
-	if _, err := tx.ExecContext(ctx, `UPDATE drafts SET inbox_id=?,reply_to_message_id=?,from_address=?,from_name=?,to_json=?,cc_json=?,bcc_json=?,reply_to_json=?,subject=?,text_body=?,html_body=?,status=?,updated_at=? WHERE id=? AND account_id=?`, d.InboxID, d.ReplyToMessageID, from.Address, from.Name, jsonString(d.To), jsonString(d.CC), jsonString(d.BCC), jsonString(d.ReplyTo), d.Subject, d.Text, d.HTML, status, now, d.ID, p.AccountID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE drafts SET inbox_id=?,reply_to_message_id=?,from_address=?,from_name=?,to_json=?,cc_json=?,bcc_json=?,reply_to_json=?,subject=?,text_body=?,html_body=?,status=?,updated_at=? WHERE id=? AND account_id=?`, d.InboxID, d.ReplyToMessageID, from.Address, fromName, jsonString(d.To), jsonString(d.CC), jsonString(d.BCC), jsonString(d.ReplyTo), d.Subject, d.Text, d.HTML, status, now, d.ID, p.AccountID); err != nil {
 		return model.Draft{}, err
 	}
 	d.FromAddress = from.Address
-	d.FromName = from.Name
+	d.FromName = fromName
 	if err := tx.Commit(); err != nil {
 		return model.Draft{}, err
 	}

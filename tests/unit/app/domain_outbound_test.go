@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -171,5 +172,56 @@ func TestSendDoesNotUseOtherDomainCredential(t *testing.T) {
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("assigned domain should send, calls=%d", calls.Load())
+	}
+}
+
+func TestGmailRejectsBCCAtEnqueueApprovalAndDelivery(t *testing.T) {
+	t.Parallel()
+	svc, box, remote, _ := googleLogEnv(t)
+	ctx := t.Context()
+	owner := model.Principal{AccountID: box.AccountID, Admin: true}
+	assistant := model.Principal{AccountID: box.AccountID, MailboxRoles: map[string]string{box.ID: "assistant"}}
+	in := app.SendInput{InboxID: box.ID, To: []string{"to@example.net"}, BCC: []string{"blind@example.net"}, Subject: "Report", Text: "Body"}
+
+	// A message queued before Gmail became available still has its own Bcc envelope.
+	queued, err := svc.Send(ctx, owner, in, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Store.SetStandaloneSenderResolver(&app.RemoteStandaloneSender{Service: svc, Remote: remote})
+	if _, err := svc.Send(ctx, owner, in, ""); err == nil || !strings.Contains(err.Error(), "Bcc") {
+		t.Fatalf("direct send with Bcc: %v", err)
+	}
+
+	if err := svc.Store.SetInboxAuthoringMode(ctx, owner, box.ID, model.AuthoringLocalApproval); err != nil {
+		t.Fatal(err)
+	}
+	draft, err := svc.Store.CreateDraft(ctx, assistant, model.Draft{
+		InboxID: box.ID, To: in.To, BCC: in.BCC, Subject: in.Subject, Text: in.Text,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RequestSend(ctx, assistant, draft.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ApproveDraft(ctx, owner, draft.ID, "", model.DecisionMethodAPI, ""); err == nil || !strings.Contains(err.Error(), "Bcc") {
+		t.Fatalf("approval with Bcc: %v", err)
+	}
+	pending, err := svc.Store.GetDraft(ctx, owner, draft.ID)
+	if err != nil || pending.Status != model.DraftStatusPendingApproval {
+		t.Fatalf("approval should leave the draft pending: %s, %v", pending.Status, err)
+	}
+
+	if err := svc.Deliver(ctx, box.AccountID, queued.Message.ID, ""); err == nil || !strings.Contains(err.Error(), "Bcc") {
+		t.Fatalf("delivery with Bcc: %v", err)
+	}
+	failed, err := svc.Store.GetMessageByID(ctx, box.AccountID, queued.Message.ID)
+	if err != nil || failed.Status != "failed" || !strings.Contains(failed.LastError, "Bcc") {
+		t.Fatalf("failed message: status=%q last_error=%q err=%v", failed.Status, failed.LastError, err)
+	}
+	outbox, err := svc.Store.ListOutbox(ctx, owner, box.ID, 10)
+	if err != nil || len(outbox) != 0 {
+		t.Fatalf("outbox contains unexpected messages: %d, %v", len(outbox), err)
 	}
 }

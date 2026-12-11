@@ -49,9 +49,18 @@ func (Transport) ConfigFields() []transport.ConfigField {
 	}
 }
 
-// maxWebhookBytes bounds the JSON webhook. The RawEmail field expands under
-// JSON escaping, so the cap allows a full-size message plus escaping overhead.
-const maxWebhookBytes = 4 * (30 << 20)
+// webhookCap bounds the JSON webhook body in memory. The RawEmail field
+// expands under JSON escaping, so the cap allows a full-size message plus
+// escaping overhead, derived from the configured message cap so lowering
+// MAX_MESSAGE_BYTES also lowers the per-request memory bound (at the 30MB
+// default this is the same 120MB the previous fixed cap allowed).
+func webhookCap(maxBytes int64) int64 {
+	capBytes := maxBytes * 4
+	if capBytes < maxBytes { // int64 overflow guard for absurd configured caps
+		return maxBytes
+	}
+	return capBytes
+}
 
 // payload is the subset of the Postmark inbound document the adapter consumes.
 // RawEmail is kept as raw JSON so binary MIME bytes survive extraction.
@@ -73,7 +82,7 @@ func (Transport) Receive(ctx context.Context, r *http.Request, resolver transpor
 	if media != "" && media != "application/json" {
 		return msg, binding, fmt.Errorf("unsupported content type %s", media)
 	}
-	r.Body = http.MaxBytesReader(nil, r.Body, maxWebhookBytes)
+	r.Body = http.MaxBytesReader(nil, r.Body, webhookCap(maxBytes))
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		return msg, binding, fmt.Errorf("read webhook: %w", err)

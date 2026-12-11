@@ -379,7 +379,7 @@ run_tier() {
             for script in connector-editor-check.cjs inbox-alias-save-check.cjs tusk-wizard-check.cjs dkim-toggle-check.cjs \
                 receiver-settings-check.cjs copy-controls-check.cjs passkey-error-check.cjs \
                 mailbox-nav-check.cjs empty-trash-check.cjs queue-popup-check.cjs \
-                release-config-check.cjs feedback-check.cjs; do
+                release-config-check.cjs feedback-check.cjs inbox-allow-tab-check.cjs bulk-selection-check.cjs microsoft-popup-check.cjs status-flag-check.cjs; do
                 check_start=$(date +%s%3N)
                 check_rc=0
                 timeout --kill-after=10s "$LIMIT" node "tests/$script" >"$RUN_DIR/js/$script.log" 2>&1 || check_rc=$?
@@ -388,7 +388,7 @@ run_tier() {
                 python3 "$REPORTER" check "tests/$script" "$check_rc" \
                     "$(( $(date +%s%3N) - check_start ))" "$RUN_DIR/js/$script.log" >>"$RUN_DIR/js/records.log"
             done
-            echo "SUMMARY 11" >>"$RUN_DIR/js/records.log"
+            echo "SUMMARY 16" >>"$RUN_DIR/js/records.log"
             ;;
         smoke)
             # Slow gated tests: the process-level receiver binary smoke.

@@ -79,6 +79,15 @@ jobs:
             node tests/empty-trash-check.cjs
             node tests/release-config-check.cjs
             node tests/feedback-check.cjs
+            node tests/inbox-allow-tab-check.cjs
+            node tests/bulk-selection-check.cjs
+            node tests/connector-editor-check.cjs
+            node tests/dkim-toggle-check.cjs
+            node tests/passkey-error-check.cjs
+            node tests/copy-controls-check.cjs
+            node tests/queue-popup-check.cjs
+            node tests/microsoft-popup-check.cjs
+            node tests/status-flag-check.cjs
           } 2>&1 | tee ci-logs/js.log
       # The default run skips the slow gated tests (see tests/support/smoke);
       # they are run explicitly in the smoke step so CI coverage is never
@@ -86,7 +95,8 @@ jobs:
       - name: unit
         run: |
           set -o pipefail
-          go test -mod=readonly -race -count=1 -timeout=60s ./... 2>&1 | tee ci-logs/unit.log
+          go test -mod=readonly -race -count=1 -timeout=60s -coverprofile=ci-logs/cover.out -coverpkg=./... ./... 2>&1 | tee ci-logs/unit.log
+          go tool cover -func=ci-logs/cover.out 2>&1 | tail -1 | tee -a ci-logs/unit.log
       - name: smoke
         run: |
           set -o pipefail

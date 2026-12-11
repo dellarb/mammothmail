@@ -24,6 +24,7 @@ import (
 	"github.com/dellarb/mammothmail/internal/launcher"
 	"github.com/dellarb/mammothmail/internal/logging"
 	"github.com/dellarb/mammothmail/internal/privdrop"
+	"github.com/dellarb/mammothmail/internal/smtpsubmission"
 	"github.com/dellarb/mammothmail/internal/store"
 	"github.com/dellarb/mammothmail/internal/telemetry"
 	"github.com/dellarb/mammothmail/internal/transport/mxdial"
@@ -84,6 +85,22 @@ func main() {
 	}
 	cfg.Build = buildIdentity(cfg.Build)
 	log.Info("starting", "mode", cfg.Mode, "data_dir", cfg.DataDir, "build", cfg.Build)
+	// Zero-valued limits are accepted (0 disables the throttle/timeout), but
+	// make the operator-visible effect impossible to miss in the log: each of
+	// these was historically silent, so a stray 0 looked like protection that
+	// was not there.
+	if cfg.LoginLimitPerMinute == 0 || cfg.SendLimitPerMinute == 0 || cfg.RegisterLimitPerMinute == 0 {
+		log.Warn("rate limiting disabled by configuration (a limit of 0 disables throttling)", "login_per_minute", cfg.LoginLimitPerMinute, "send_per_minute", cfg.SendLimitPerMinute, "register_per_minute", cfg.RegisterLimitPerMinute)
+	}
+	if cfg.DefaultQuotaBytes == 0 {
+		log.Warn("storage quota disabled by configuration (DEFAULT_STORAGE_QUOTA_BYTES=0 means unlimited)")
+	}
+	if cfg.BodyReadTimeout == 0 {
+		log.Warn("HTTP body-read timeout disabled by configuration (BODY_READ_TIMEOUT_SECONDS=0)")
+	}
+	if cfg.WebhookRetryWindow == 0 {
+		log.Warn("client webhook retries expire immediately by configuration (WEBHOOK_RETRY_WINDOW_DAYS=0)")
+	}
 
 	// Install ordered resolver failover before any network client or goroutine
 	// starts, so outbound provider HTTP, SMTP, direct MX, SPF/DKIM/DMARC and
@@ -316,6 +333,37 @@ func main() {
 		listeners = append(listeners, inboundListener)
 	}
 
+	submissionCtx, stopSubmission := context.WithCancel(context.Background())
+	defer stopSubmission()
+	if cfg.SMTPSubmissionAddr != "" {
+		var submissionTLS *tls.Config
+		if cfg.SMTPSubmissionCertFile != "" {
+			pair, err := tls.LoadX509KeyPair(cfg.SMTPSubmissionCertFile, cfg.SMTPSubmissionKeyFile)
+			if err != nil {
+				log.Error("SMTP submission TLS setup failed", "error", err)
+				os.Exit(1)
+			}
+			submissionTLS = &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}
+		}
+		if ln, err := net.Listen("tcp", cfg.SMTPSubmissionAddr); err != nil {
+			if cfg.SMTPSubmissionExplicit {
+				log.Error("SMTP submission listener failed", "error", err)
+				os.Exit(1)
+			}
+			log.Warn("SMTP submission disabled: default port unavailable; set SMTP_SUBMISSION_ADDR to choose another", "error", err)
+			svc.Config.SMTPSubmissionAddr = ""
+		} else {
+			submission := smtpsubmission.New(submissionCtx, svc, submissionTLS)
+			go func() {
+				log.Info("SMTP submission listening", "addr", ln.Addr().String())
+				if err := submission.Serve(ln); err != nil && submissionCtx.Err() == nil {
+					log.Error("SMTP submission stopped", "error", err)
+				}
+			}()
+			defer submission.Close()
+		}
+	}
+
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	// An unexpected embedded edge exit is reported but not fatal: the core's
@@ -331,6 +379,7 @@ func main() {
 		}
 	}()
 	<-stop
+	stopSubmission()
 	dialCancel()
 	// Stop the remote watcher first so no new remote connection is opened while
 	// the rest of the process drains. It cancels each watcher's context and waits

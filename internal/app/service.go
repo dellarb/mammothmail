@@ -15,7 +15,6 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
-	"net/mail"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -1721,6 +1720,9 @@ func (s *Service) CreateRelayEnrollCode(ctx context.Context, p model.Principal, 
 	return s.Store.CreateRelayEnrollToken(ctx, p.AccountID, inboxID, name, kind, ttl)
 }
 
+// ErrOutboundMessageTooLarge is returned when normalized MIME exceeds the send limit.
+var ErrOutboundMessageTooLarge = errors.New("message exceeds the maximum message size")
+
 type SendAttachment struct {
 	Filename    string `json:"filename"`
 	ContentType string `json:"content_type,omitempty"`
@@ -1732,8 +1734,11 @@ type SendInput struct {
 	// FromAddress selects the sender: the inbox primary (empty or matching) or
 	// one of its aliases. The provider is resolved from the chosen address's
 	// domain, which may differ from the inbox's. FromName optionally overrides
-	// the alias/inbox display name (used when resending a frozen draft). Neither
-	// is accepted from API JSON; handlers map their own fields onto them.
+	// the alias/inbox display name, but only when the inbox allows custom From
+	// names; a frozen draft's stored name is honoured regardless of the flag
+	// (it was gated when the draft was saved, and approvals cover exactly the
+	// reviewed content). Neither field is decoded from API JSON into this
+	// struct; handlers map their own fields onto them.
 	FromAddress string   `json:"-"`
 	FromName    string   `json:"-"`
 	To          []string `json:"to,omitempty"`
@@ -1756,6 +1761,9 @@ type SendInput struct {
 	// From address space. Empty for a web session, system mail or the
 	// principal-free approval path. It is never accepted from API JSON.
 	SenderKeyID string `json:"-"`
+	// SkipRecipientPolicy exempts installation system mail (invitations) from
+	// the inbox's recipient allow list. It is never accepted from API JSON.
+	SkipRecipientPolicy bool `json:"-"`
 	// DraftID, when set, consumes the draft in the same transaction that
 	// enqueues the message. It is never accepted from API JSON.
 	DraftID string `json:"-"`
@@ -1783,6 +1791,9 @@ func clientIdentity(p model.Principal, actor store.ActorIdentity) (label, id str
 	if p.APIKeyID != "" {
 		return actor.Label, actor.APIKeyID
 	}
+	if p.SMTPClientID != "" {
+		return actor.Label, p.SMTPClientID
+	}
 	return "", ""
 }
 
@@ -1799,6 +1810,8 @@ func (s *Service) setClient(ctx context.Context, p model.Principal, in *SendInpu
 type SendResult struct {
 	Message           model.Message `json:"message"`
 	ProviderMessageID string        `json:"provider_message_id"`
+	// Held is set when replaying a send held before the allow list became block-only.
+	Held *model.Draft `json:"-"`
 }
 
 // Send enqueues an outbound message into the outbox and returns immediately
@@ -1815,7 +1828,25 @@ func (s *Service) Send(ctx context.Context, p model.Principal, in SendInput, ide
 	if err := s.setClient(ctx, p, &in); err != nil {
 		return SendResult{}, err
 	}
-	return s.sendWithLimit(ctx, p.AccountID, in, idem, true)
+	res, err := s.sendWithLimit(ctx, p.AccountID, in, idem, true)
+	// Keep replays of legacy held sends from enqueuing a second copy.
+	var replay *store.IdempotentHeldError
+	if errors.As(err, &replay) {
+		d, gerr := s.Store.GetDraft(ctx, p, replay.DraftID)
+		if gerr != nil {
+			// The held draft was since sent, rejected or deleted: the key is spent.
+			return SendResult{}, store.ErrConflict
+		}
+		inbox, gerr := s.Store.GetInboxInternal(ctx, p.AccountID, d.InboxID)
+		if gerr != nil {
+			return SendResult{}, gerr
+		}
+		if gerr = checkRecipientPolicy(inbox, d.To, d.CC, d.BCC); gerr != nil {
+			return SendResult{}, gerr
+		}
+		return SendResult{Held: &d}, nil
+	}
+	return res, err
 }
 
 // SendSystemMail enqueues outbound installation mail (currently account
@@ -1827,6 +1858,7 @@ func (s *Service) SendSystemMail(ctx context.Context, accountID, inboxID string,
 	in.InboxID = inboxID
 	in.ClientLabel = "System"
 	in.ClientID = ""
+	in.SkipRecipientPolicy = true
 	return s.send(ctx, accountID, in, "")
 }
 
@@ -1926,6 +1958,20 @@ func (s *Service) sendWithLimit(ctx context.Context, accountID string, in SendIn
 	if err != nil {
 		return SendResult{}, err
 	}
+	// Ingestion gate for a caller-supplied display name: honoured (validated)
+	// only when the inbox allows custom From names, silently dropped
+	// otherwise. A frozen draft send (DraftID set) carries the name stored
+	// with the draft, already gated and validated at save time.
+	if in.DraftID == "" && in.FromName != "" && inbox.AllowCustomFromName {
+		name, nerr := store.NormalizeCustomFromName(in.FromName)
+		if nerr != nil {
+			return SendResult{}, nerr
+		}
+		in.FromName = name
+	}
+	if in.DraftID == "" && !inbox.AllowCustomFromName {
+		in.FromName = ""
+	}
 	if in.FromName != "" {
 		from.Name = in.FromName
 	}
@@ -2020,6 +2066,13 @@ func (s *Service) sendWithLimit(ctx context.Context, accountID string, in SendIn
 	if subject == "" {
 		return SendResult{}, fmt.Errorf("subject is required (email providers reject a message with an empty subject)")
 	}
+	// Apply the current allow list to final recipients, including reply
+	// defaults and recipients frozen by an approval request.
+	if !in.SkipRecipientPolicy {
+		if err = checkRecipientPolicy(inbox, to, cc, bcc); err != nil {
+			return SendResult{}, err
+		}
+	}
 	// A missing provider is not fatal: the message is queued and the outbox
 	// worker holds it until a provider is configured for the sending domain.
 	sending, cfgErr := s.Store.SendingConfigForTarget(ctx, accountID, inbox.ID, sendingTarget)
@@ -2035,8 +2088,8 @@ func (s *Service) sendWithLimit(ctx context.Context, accountID string, in SendIn
 	}
 	if cfgErr == nil {
 		if outboundProvider, ok := transport.LookupOutbound(sending.Provider); ok {
-			if limit := transport.MaxEnvelopeRecipients(outboundProvider); limit > 0 && len(uniqueEnvelopeRecipients(to, cc, bcc)) > limit {
-				return SendResult{}, fmt.Errorf("selected provider supports at most %d envelope recipient", limit)
+			if err := checkOutboundRecipients(outboundProvider, to, cc, bcc); err != nil {
+				return SendResult{}, err
 			}
 		}
 		dec, derr := s.DecryptDomainSendingConfig(sending)
@@ -2081,7 +2134,7 @@ func (s *Service) sendWithLimit(ctx context.Context, accountID string, in SendIn
 	// boundaries and headers can expand the final message, so enforce the limit
 	// on the bytes actually submitted to the provider.
 	if int64(len(raw)) > s.Config.MaxMessageBytes {
-		return SendResult{}, fmt.Errorf("message exceeds the maximum message size")
+		return SendResult{}, ErrOutboundMessageTooLarge
 	}
 	acc, err := s.Store.GetAccount(ctx, accountID)
 	if err != nil {
@@ -2154,7 +2207,7 @@ func (s *Service) SendDraft(ctx context.Context, p model.Principal, draftID stri
 	// The draft remembers its chosen managed sender. A caller that requested a
 	// genuinely different address re-resolves; an empty request keeps the draft's
 	// sender.
-	if in.FromAddress == "" {
+	if in.FromAddress == "" || strings.EqualFold(strings.TrimSpace(in.FromAddress), d.FromAddress) {
 		in.FromAddress = d.FromAddress
 		in.FromName = d.FromName
 	}
@@ -2361,8 +2414,8 @@ func (s *Service) Deliver(ctx context.Context, accountID, msgID, claim string) e
 	if !ok {
 		return s.failDetached(ctx, m, fmt.Errorf("%w: %s", transport.ErrUnknownProvider, sending.Provider), sending.Provider, claim)
 	}
-	if limit := transport.MaxEnvelopeRecipients(provider); limit > 0 && len(uniqueEnvelopeRecipients(m.To, m.CC, m.BCC)) > limit {
-		return s.failDetached(ctx, m, &transport.PermanentError{Err: fmt.Errorf("provider supports at most %d envelope recipient", limit)}, sending.Provider, claim)
+	if err := checkOutboundRecipients(provider, m.To, m.CC, m.BCC); err != nil {
+		return s.failDetached(ctx, m, &transport.PermanentError{Err: err}, sending.Provider, claim)
 	}
 	outbound := transport.OutboundMessage{
 		FromName:       m.From.Name,
@@ -2702,8 +2755,8 @@ func (s *Service) DeliverWorkflow(ctx context.Context, accountID, workflowID, cl
 	if !ok {
 		return s.failWorkflowDetached(ctx, w, fmt.Errorf("%w: %s", transport.ErrUnknownProvider, sending.Provider), sending.Provider, claim)
 	}
-	if limit := transport.MaxEnvelopeRecipients(provider); limit > 0 && len(uniqueEnvelopeRecipients(w.To, w.CC, w.BCC)) > limit {
-		return s.failWorkflowDetached(ctx, w, &transport.PermanentError{Err: fmt.Errorf("provider supports at most %d envelope recipient", limit)}, sending.Provider, claim)
+	if err := checkOutboundRecipients(provider, w.To, w.CC, w.BCC); err != nil {
+		return s.failWorkflowDetached(ctx, w, &transport.PermanentError{Err: err}, sending.Provider, claim)
 	}
 	outbound := transport.OutboundMessage{
 		FromName:    w.From.Name,
@@ -3003,17 +3056,30 @@ func cleanAddresses(in []string) ([]string, error) {
 		if mailparse.HasControlChars(v) {
 			return nil, fmt.Errorf("address contains control characters")
 		}
-		if a, err := mail.ParseAddress(v); err == nil {
-			v = strings.ToLower(a.Address)
-		} else {
-			v = strings.ToLower(v)
+		// One field may hold a comma list. Each address is kept on its own so
+		// the send allow list and the provider see the same recipients.
+		addrs, ok := model.RecipientAddresses(v)
+		if !ok && strings.ContainsAny(v, ",;") {
+			return nil, fmt.Errorf("invalid recipient address: %q", v)
 		}
-		if v != "" && !seen[v] {
-			seen[v] = true
-			out = append(out, v)
+		for _, a := range addrs {
+			if !seen[a] {
+				seen[a] = true
+				out = append(out, a)
+			}
 		}
 	}
 	return out, nil
+}
+
+func checkOutboundRecipients(provider transport.OutboundTransport, to, cc, bcc []string) error {
+	if len(bcc) > 0 && !transport.SupportsEnvelopeBCC(provider) {
+		return fmt.Errorf("%s cannot deliver blind recipients (Bcc)", provider.Name())
+	}
+	if limit := transport.MaxEnvelopeRecipients(provider); limit > 0 && len(uniqueEnvelopeRecipients(to, cc, bcc)) > limit {
+		return fmt.Errorf("provider supports at most %d envelope recipient", limit)
+	}
+	return nil
 }
 
 func uniqueEnvelopeRecipients(groups ...[]string) []string {

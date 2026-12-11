@@ -708,6 +708,18 @@ func outboundResult(requestID string, success bool, errText, messageID string) m
 	return map[string]any{"type": "outbound_result", "requestId": requestID, "result": result}
 }
 
+// heldResult answers an outbound reply that became a draft awaiting approval.
+// It is a success (nothing failed), flagged so the gateway can say the reply
+// awaits approval rather than that it was sent. message_id stays the draft id
+// for gateways that predate the flag.
+func heldResult(requestID, draftID string) map[string]any {
+	out := outboundResult(requestID, true, "", draftID)
+	result := out["result"].(map[string]any)
+	result["held_for_approval"] = true
+	result["draft_id"] = draftID
+	return out
+}
+
 // resolveRelayReplyTarget resolves the exact mail a relay reply answers. The
 // local-thread lookup stays first, so local-mail replies keep their existing
 // behaviour. Only when no local thread matches is a reply id resolved: the
@@ -830,7 +842,7 @@ func (s *Server) handleOutbound(ctx context.Context, wr *socketWriter, h store.H
 				return
 			}
 			s.Log.Info("relay outbound requested approval", "gateway_id", h.GatewayID, "request_id", requestID, "draft_id", draft.ID)
-			_ = wr.JSON(outboundResult(requestID, true, "", draft.ID))
+			_ = wr.JSON(heldResult(requestID, draft.ID))
 			return
 		}
 		p := model.Principal{AccountID: h.AccountID, MailboxRoles: map[string]string{h.InboxID: "owner"}}
@@ -838,6 +850,11 @@ func (s *Server) handleOutbound(ctx context.Context, wr *socketWriter, h store.H
 		if err != nil {
 			s.Log.Warn("relay outbound failed", "gateway_id", h.GatewayID, "request_id", requestID, "error", err)
 			_ = wr.JSON(outboundResult(requestID, false, err.Error(), ""))
+			return
+		}
+		if res.Held != nil {
+			s.Log.Info("relay outbound replayed a previously held reply", "gateway_id", h.GatewayID, "request_id", requestID, "draft_id", res.Held.ID)
+			_ = wr.JSON(heldResult(requestID, res.Held.ID))
 			return
 		}
 		s.Log.Info("relay outbound sent", "gateway_id", h.GatewayID, "request_id", requestID, "message_id", res.Message.ID)

@@ -90,6 +90,33 @@ func TestLoadRejectsNonPositiveTimeouts(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsOverflowingTimeouts(t *testing.T) {
+	// 18446744074s wraps to ~290ms when converted to a time.Duration before
+	// validation, which would pass the positivity (and 4-minute
+	// revalidation) checks on the converted values; the raw seconds must be
+	// rejected instead. The summary interval also refuses the mirror-image
+	// negative overflow, since a negative value legitimately disables it.
+	for _, tc := range []struct{ name, value string }{
+		{"MX_AUTH_TIMEOUT_SECONDS", "18446744074"},
+		{"MX_RESOLVE_TIMEOUT_SECONDS", "18446744074"},
+		{"MX_INGEST_TIMEOUT_SECONDS", "18446744074"},
+		{"MX_REVALIDATE_SECONDS", "18446744074"},
+		{"MX_READ_TIMEOUT_SECONDS", "18446744074"},
+		{"MX_WRITE_TIMEOUT_SECONDS", "18446744074"},
+		{"MX_DATA_TIMEOUT_SECONDS", "18446744074"},
+		{"MX_DNS_TIMEOUT_SECONDS", "18446744074"},
+		{"DIALMX_SUMMARY_SECONDS", "18446744074"},
+		{"DIALMX_SUMMARY_SECONDS", "-18446744074"},
+	} {
+		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
+			_, err := loadWith(t, map[string]string{tc.name: tc.value})
+			if err == nil || !strings.Contains(err.Error(), tc.name) {
+				t.Fatalf("%s=%s: err=%v, want startup error naming the variable", tc.name, tc.value, err)
+			}
+		})
+	}
+}
+
 func TestLoadRejectsUnpairedCertificates(t *testing.T) {
 	if _, err := loadWith(t, map[string]string{"DIALMX_TLS_CERT": ""}); err == nil || !strings.Contains(err.Error(), "DIALMX_TLS") {
 		t.Fatalf("expected unpaired listener cert error, got %v", err)
@@ -218,5 +245,32 @@ func TestLoadBrowserRedirect(t *testing.T) {
 		if _, err := loadWith(t, map[string]string{"DIALMX_BROWSER_REDIRECT_URL": bad}); err == nil {
 			t.Fatalf("redirect %q accepted", bad)
 		}
+	}
+}
+
+func TestLoadRejectsGarbageEnvValues(t *testing.T) {
+	// Subtests are required: loadWith accumulates t.Setenv registrations for
+	// the enclosing test, so sequential calls would leak one case's override
+	// into the next.
+	for _, tc := range []struct{ name, value string }{
+		{"MX_VERIFY_SPF", "nah"},
+		{"MX_MAX_RECIPIENTS", "many"},
+		{"DIALMX_SUMMARY_SECONDS", "soon"},
+		{"DIALMX_REQUIRE_TLS", "yep"},
+	} {
+		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
+			if _, err := loadWith(t, map[string]string{tc.name: tc.value}); err == nil || !strings.Contains(err.Error(), tc.name) {
+				t.Fatalf("%s=%q: err=%v, want startup error naming the variable", tc.name, tc.value, err)
+			}
+		})
+	}
+	// An explicit negative summary interval is the documented way to disable
+	// the heartbeat, so it still parses and loads.
+	cfg, err := loadWith(t, map[string]string{"DIALMX_SUMMARY_SECONDS": "-1"})
+	if err != nil {
+		t.Fatalf("explicit -1 summary interval rejected: %v", err)
+	}
+	if cfg.Receiver.SummaryInterval >= 0 {
+		t.Fatalf("summary interval = %v, want negative (disabled)", cfg.Receiver.SummaryInterval)
 	}
 }

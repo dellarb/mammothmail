@@ -53,7 +53,9 @@ type Fixture = {
 function fixture(onInbound: (event: MammothMailInboundEvent) => Promise<void>): Fixture {
   const sockets: FakeSocket[] = [];
   const relay = new MammothMailRelay({
-    baseUrl: "http://mail.example.test",
+    // Loopback is the one plaintext base URL the plugin accepts; these tests use
+    // a fake socket, so nothing is dialled and no transport is really involved.
+    baseUrl: "http://127.0.0.1:8081",
     gatewayId: "gw-inflight",
     secret: "secret",
     onInbound,

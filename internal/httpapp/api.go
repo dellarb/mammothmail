@@ -286,6 +286,7 @@ func (s *Server) apiInbox(w http.ResponseWriter, r *http.Request) {
 		}
 		var in struct {
 			DisplayName            *string            `json:"display_name"`
+			AllowCustomFromName    *bool              `json:"allow_custom_from_name"`
 			Enabled                *bool              `json:"enabled"`
 			AllowedSenders         *[]string          `json:"allowed_senders"`
 			SenderRestricted       *bool              `json:"sender_restricted"`
@@ -300,6 +301,9 @@ func (s *Server) apiInbox(w http.ResponseWriter, r *http.Request) {
 			AutoMarkReadOnDelivery *bool              `json:"auto_mark_read_on_delivery"`
 			AutoTrashHours         json.RawMessage    `json:"auto_trash_after_delivery_hours"`
 			DeliveryTrigger        *string            `json:"delivery_trigger"`
+			AllowedRecipients      *[]string          `json:"allowed_recipients"`
+			RecipientRestricted    *bool              `json:"recipient_restricted"`
+			RecipientViolation     *string            `json:"recipient_violation"`
 		}
 		if !decodeJSON(w, r, &in) {
 			return
@@ -307,207 +311,235 @@ func (s *Server) apiInbox(w http.ResponseWriter, r *http.Request) {
 		if (in.Aliases != nil || in.AliasNames != nil) && !adminOnly(w, p) {
 			return
 		}
-		if in.ApproverEmail != nil {
-			normalized, err := normalizeApproverEmail(*in.ApproverEmail)
-			if err != nil {
-				writeError(w, 400, err.Error())
-				return
-			}
-			// A remote-draft inbox never uses an approver: its request to send
-			// just places the draft in the connected Drafts folder. The field is
-			// accepted for compatibility but stored empty, so switching modes
-			// later cannot resurrect a stale approver and no approval email can be
-			// sent by this inbox.
-			if box, gerr := s.Service.Store.GetInboxInternal(r.Context(), p.AccountID, id); gerr == nil {
-				settings, serr := s.Service.Store.GetInboxAuthoringSettingsInternal(r.Context(), p.AccountID, id)
-				if serr == nil && model.NormalizeAuthoringMode(box.Kind, settings.Mode) == model.AuthoringRemoteDraft {
-					normalized = ""
-				}
-			}
-			if err := s.Service.Store.SetInboxApprover(r.Context(), p.AccountID, id, normalized); err != nil {
-				mapStoreError(w, err)
-				return
-			}
-		}
-		display := ""
-		if in.DisplayName != nil {
-			display = *in.DisplayName
-		}
-		if err := s.Service.Store.UpdateInbox(r.Context(), p, id, display, in.Enabled); err != nil {
-			mapStoreError(w, err)
+		// The send allow list fences what this inbox's credentials may send, so
+		// an inbox-owner key must not be able to lift or widen it.
+		recipientPolicy := in.AllowedRecipients != nil || in.RecipientRestricted != nil || in.RecipientViolation != nil
+		if recipientPolicy && !adminOnly(w, p) {
 			return
 		}
-		// allowed_senders implies restriction when sender_restricted is absent,
-		// preserving the pre-toggle API contract for older clients.
-		restricted := in.SenderRestricted
-		if in.AllowedSenders != nil {
-			senders, err := normalizeAllowedSenders(*in.AllowedSenders)
+		// Only account Admins can delegate draft approvals by email.
+		if in.ApproverEmail != nil && !adminOnly(w, p) {
+			return
+		}
+		var recipients *[]string
+		if in.AllowedRecipients != nil {
+			normalized, err := normalizeAllowedSenders(*in.AllowedRecipients)
 			if err != nil {
-				writeError(w, 400, err.Error())
+				writeError(w, 400, strings.Replace(err.Error(), "sender", "recipient", 1))
 				return
 			}
-			if err = s.Service.Store.SetInboxAllowedSenders(r.Context(), p.AccountID, id, senders); err != nil {
-				mapStoreError(w, err)
-				return
-			}
-			if restricted == nil {
-				inferred := len(senders) > 0
-				restricted = &inferred
+			recipients = &normalized
+			// allowed_recipients implies the restriction when recipient_restricted
+			// is absent, as allowed_senders does for the inbound list.
+			if in.RecipientRestricted == nil {
+				inferred := len(normalized) > 0
+				in.RecipientRestricted = &inferred
 			}
 		}
-		if restricted != nil {
-			if err := s.Service.Store.SetInboxSenderRestricted(r.Context(), p.AccountID, id, *restricted); err != nil {
-				mapStoreError(w, err)
-				return
-			}
-		}
-		if in.RequireAuthenticated != nil {
-			if err := s.Service.Store.SetInboxRequireAuthenticated(r.Context(), p.AccountID, id, *in.RequireAuthenticated); err != nil {
-				mapStoreError(w, err)
+		if in.RecipientViolation != nil {
+			switch strings.ToLower(strings.TrimSpace(*in.RecipientViolation)) {
+			case model.RecipientViolationBlock, model.RecipientViolationApprove:
+			default:
+				writeError(w, 400, "recipient_violation must be block or approve")
 				return
 			}
 		}
-		if in.Aliases != nil || in.AliasNames != nil {
-			var forms []aliasForm
-			if in.Aliases != nil {
-				var err error
-				forms, err = normalizeAliasForms(*in.Aliases)
+		if len(in.StorageQuotaBytes) > 0 && !adminOnly(w, p) {
+			return
+		}
+		ctx := r.Context()
+		var updated model.Inbox
+		err := s.Service.Store.UpdateInboxSettings(ctx, func(settings *store.InboxSettings) error {
+			if recipientPolicy {
+				if err := settings.SetInboxRecipientPolicy(ctx, p.AccountID, id, recipients, in.RecipientRestricted, in.RecipientViolation); err != nil {
+					return err
+				}
+			}
+			if in.ApproverEmail != nil {
+				normalized, err := normalizeApproverEmail(*in.ApproverEmail)
 				if err != nil {
-					writeError(w, 400, err.Error())
-					return
+					return err
 				}
-			} else {
-				// Names-only update: keep the existing alias set and apply the
-				// supplied display names.
-				box, gerr := s.Service.Store.GetInboxInternal(r.Context(), p.AccountID, id)
-				if gerr != nil {
-					mapStoreError(w, gerr)
-					return
+				// A remote-draft inbox never uses an approver: its request to send
+				// just places the draft in the connected Drafts folder. The field is
+				// accepted for compatibility but stored empty, so switching modes
+				// later cannot resurrect a stale approver and no approval email can be
+				// sent by this inbox.
+				authoring, err := settings.GetInboxAuthoringSettingsInternal(ctx, p.AccountID, id)
+				if err != nil {
+					return err
 				}
-				for _, addr := range box.Aliases {
-					at := strings.LastIndex(addr, "@")
-					if at <= 0 {
-						continue
+				if authoring.Mode == model.AuthoringRemoteDraft {
+					normalized = ""
+				}
+				if err := settings.SetInboxApprover(ctx, p.AccountID, id, normalized); err != nil {
+					return err
+				}
+			}
+			display := ""
+			if in.DisplayName != nil {
+				display = *in.DisplayName
+			}
+			if err := settings.UpdateInbox(ctx, p, id, display, in.Enabled); err != nil {
+				return err
+			}
+			if in.AllowCustomFromName != nil {
+				if err := settings.SetInboxAllowCustomFromName(ctx, p.AccountID, id, *in.AllowCustomFromName); err != nil {
+					return err
+				}
+			}
+			// allowed_senders implies restriction when sender_restricted is absent,
+			// preserving the pre-toggle API contract for older clients.
+			restricted := in.SenderRestricted
+			if in.AllowedSenders != nil {
+				senders, err := normalizeAllowedSenders(*in.AllowedSenders)
+				if err != nil {
+					return err
+				}
+				if err = settings.SetInboxAllowedSenders(ctx, p.AccountID, id, senders); err != nil {
+					return err
+				}
+				if restricted == nil {
+					inferred := len(senders) > 0
+					restricted = &inferred
+				}
+			}
+			if restricted != nil {
+				if err := settings.SetInboxSenderRestricted(ctx, p.AccountID, id, *restricted); err != nil {
+					return err
+				}
+			}
+			if in.RequireAuthenticated != nil {
+				if err := settings.SetInboxRequireAuthenticated(ctx, p.AccountID, id, *in.RequireAuthenticated); err != nil {
+					return err
+				}
+			}
+			if in.Aliases != nil || in.AliasNames != nil {
+				var forms []aliasForm
+				if in.Aliases != nil {
+					var err error
+					forms, err = normalizeAliasForms(*in.Aliases)
+					if err != nil {
+						return err
 					}
-					forms = append(forms, aliasForm{
-						LocalPart:   strings.ToLower(addr[:at]),
-						DomainName:  strings.ToLower(addr[at+1:]),
-						DisplayName: box.AliasNames[addr],
-					})
-				}
-			}
-			if in.AliasNames != nil {
-				names := map[string]string{}
-				for addr, name := range *in.AliasNames {
-					normalized, nerr := store.NormalizeAliasDisplayName(name)
-					if nerr != nil {
-						writeError(w, 400, nerr.Error())
-						return
-					}
-					names[strings.ToLower(strings.TrimSpace(addr))] = normalized
-				}
-				for i := range forms {
-					key := strings.ToLower(forms[i].LocalPart + "@" + forms[i].DomainName)
-					if name, ok := names[key]; ok {
-						forms[i].DisplayName = name
-					}
-				}
-			}
-			if err := s.applyInboxAliases(r.Context(), p, id, forms); err != nil {
-				mapStoreError(w, err)
-				return
-			}
-		}
-		if in.DefaultSender != nil {
-			// Apply after aliases so a sender may reference a just-set alias.
-			if err := s.Service.Store.SetInboxDefaultSender(r.Context(), p.AccountID, id, *in.DefaultSender); err != nil {
-				mapStoreError(w, err)
-				return
-			}
-		}
-		if in.ReplyTo != nil {
-			if err := s.Service.Store.SetInboxReplyTo(r.Context(), p.AccountID, id, []string(*in.ReplyTo)); err != nil {
-				if errors.Is(err, store.ErrNotFound) {
-					mapStoreError(w, err)
 				} else {
-					writeError(w, 400, err.Error())
+					// Names-only update: keep the existing alias set and apply the
+					// supplied display names.
+					box, gerr := settings.GetInboxInternal(ctx, p.AccountID, id)
+					if gerr != nil {
+						return gerr
+					}
+					for _, addr := range box.Aliases {
+						at := strings.LastIndex(addr, "@")
+						if at <= 0 {
+							continue
+						}
+						forms = append(forms, aliasForm{
+							LocalPart:   strings.ToLower(addr[:at]),
+							DomainName:  strings.ToLower(addr[at+1:]),
+							DisplayName: box.AliasNames[addr],
+						})
+					}
 				}
-				return
-			}
-		}
-		// trash_retention_days: absent leaves the override unchanged; an
-		// explicit null clears it so the inbox inherits the account default; a
-		// number sets the inbox override (0 keeps trash until purged by hand).
-		if len(in.TrashRetentionDays) > 0 {
-			var days *int
-			if string(in.TrashRetentionDays) != "null" {
-				var n int
-				if err := json.Unmarshal(in.TrashRetentionDays, &n); err != nil {
-					writeError(w, 400, "trash_retention_days must be an integer or null")
-					return
+				if in.AliasNames != nil {
+					names := map[string]string{}
+					for addr, name := range *in.AliasNames {
+						normalized, nerr := store.NormalizeAliasDisplayName(name)
+						if nerr != nil {
+							return nerr
+						}
+						names[strings.ToLower(strings.TrimSpace(addr))] = normalized
+					}
+					for i := range forms {
+						key := strings.ToLower(forms[i].LocalPart + "@" + forms[i].DomainName)
+						if name, ok := names[key]; ok {
+							forms[i].DisplayName = name
+						}
+					}
 				}
-				days = &n
-			}
-			if err := s.Service.Store.SetInboxTrashRetention(r.Context(), p.AccountID, id, days); err != nil {
-				mapStoreError(w, err)
-				return
-			}
-		}
-		// storage_quota_bytes: absent leaves the cap unchanged; an explicit
-		// null clears the inbox cap (only the account quota applies); 0 means
-		// explicitly unlimited for this inbox; a positive value is the cap.
-		if len(in.StorageQuotaBytes) > 0 {
-			if !p.Admin {
-				writeError(w, 403, "admin required")
-				return
-			}
-			var quota *int64
-			if string(in.StorageQuotaBytes) != "null" {
-				var n int64
-				if err := json.Unmarshal(in.StorageQuotaBytes, &n); err != nil {
-					writeError(w, 400, "storage_quota_bytes must be an integer or null")
-					return
+				inputs, err := s.resolveInboxAliases(ctx, p.AccountID, forms)
+				if err != nil {
+					return err
 				}
-				quota = &n
-			}
-			if err := s.Service.Store.SetInboxStorageQuota(r.Context(), p.AccountID, id, quota); err != nil {
-				mapStoreError(w, err)
-				return
-			}
-		}
-		// auto_trash_after_delivery_hours: absent leaves it unchanged; an
-		// explicit null disables the auto-trash sweep; a positive integer sets
-		// the delay after connector delivery at which a message is trashed.
-		if len(in.AutoTrashHours) > 0 {
-			if string(in.AutoTrashHours) == "null" {
-				if err := s.Service.Store.ClearInboxAutoTrash(r.Context(), p.AccountID, id); err != nil {
-					mapStoreError(w, err)
-					return
-				}
-			} else {
-				var n int
-				if err := json.Unmarshal(in.AutoTrashHours, &n); err != nil {
-					writeError(w, 400, "auto_trash_after_delivery_hours must be a positive integer or null")
-					return
-				}
-				if err := s.Service.Store.SetInboxAutoActions(r.Context(), p.AccountID, id, nil, &n, nil); err != nil {
-					mapStoreError(w, err)
-					return
+				if err := settings.SetInboxAliases(ctx, p, id, inputs); err != nil {
+					return err
 				}
 			}
-		}
-		if in.AutoMarkReadOnDelivery != nil || in.DeliveryTrigger != nil {
-			if err := s.Service.Store.SetInboxAutoActions(r.Context(), p.AccountID, id, in.AutoMarkReadOnDelivery, nil, in.DeliveryTrigger); err != nil {
-				mapStoreError(w, err)
-				return
+			if in.DefaultSender != nil {
+				// Apply after aliases so a sender may reference a just-set alias.
+				if err := settings.SetInboxDefaultSender(ctx, p.AccountID, id, *in.DefaultSender); err != nil {
+					return err
+				}
 			}
-		}
-		v, err := s.Service.Store.GetInboxInternal(r.Context(), p.AccountID, id)
+			if in.ReplyTo != nil {
+				if err := settings.SetInboxReplyTo(ctx, p.AccountID, id, []string(*in.ReplyTo)); err != nil {
+					return err
+				}
+			}
+			// trash_retention_days: absent leaves the override unchanged; an
+			// explicit null clears it so the inbox inherits the account default; a
+			// number sets the inbox override (0 keeps trash until purged by hand).
+			if len(in.TrashRetentionDays) > 0 {
+				var days *int
+				if string(in.TrashRetentionDays) != "null" {
+					var n int
+					if err := json.Unmarshal(in.TrashRetentionDays, &n); err != nil {
+						return errors.New("trash_retention_days must be an integer or null")
+					}
+					days = &n
+				}
+				if err := settings.SetInboxTrashRetention(ctx, p.AccountID, id, days); err != nil {
+					return err
+				}
+			}
+			// storage_quota_bytes: absent leaves the cap unchanged; an explicit
+			// null clears the inbox cap (only the account quota applies); 0 means
+			// explicitly unlimited for this inbox; a positive value is the cap.
+			if len(in.StorageQuotaBytes) > 0 {
+				var quota *int64
+				if string(in.StorageQuotaBytes) != "null" {
+					var n int64
+					if err := json.Unmarshal(in.StorageQuotaBytes, &n); err != nil {
+						return errors.New("storage_quota_bytes must be an integer or null")
+					}
+					quota = &n
+				}
+				if err := settings.SetInboxStorageQuota(ctx, p.AccountID, id, quota); err != nil {
+					return err
+				}
+			}
+			// auto_trash_after_delivery_hours: absent leaves it unchanged; an
+			// explicit null disables the auto-trash sweep; a positive integer sets
+			// the delay after connector delivery at which a message is trashed.
+			if len(in.AutoTrashHours) > 0 {
+				if string(in.AutoTrashHours) == "null" {
+					if err := settings.ClearInboxAutoTrash(ctx, p.AccountID, id); err != nil {
+						return err
+					}
+				} else {
+					var n int
+					if err := json.Unmarshal(in.AutoTrashHours, &n); err != nil {
+						return errors.New("auto_trash_after_delivery_hours must be a positive integer or null")
+					}
+					if err := settings.SetInboxAutoActions(ctx, p.AccountID, id, nil, &n, nil); err != nil {
+						return err
+					}
+				}
+			}
+			if in.AutoMarkReadOnDelivery != nil || in.DeliveryTrigger != nil {
+				if err := settings.SetInboxAutoActions(ctx, p.AccountID, id, in.AutoMarkReadOnDelivery, nil, in.DeliveryTrigger); err != nil {
+					return err
+				}
+			}
+			var err error
+			updated, err = settings.GetInboxInternal(ctx, p.AccountID, id)
+			return err
+		})
 		if err != nil {
 			mapStoreError(w, err)
 			return
 		}
-		writeJSON(w, 200, v)
+		writeJSON(w, 200, updated)
 	case http.MethodDelete:
 		if !adminOnly(w, p) {
 			return
@@ -1450,6 +1482,7 @@ func (s *Server) apiSend(w http.ResponseWriter, r *http.Request) {
 		// sending identity (primary or an alias) once the inbox is known.
 		From        string               `json:"from"`
 		Sender      string               `json:"sender"`
+		FromName    string               `json:"from_name,omitempty"`
 		To          stringList           `json:"to"`
 		CC          stringList           `json:"cc,omitempty"`
 		BCC         stringList           `json:"bcc,omitempty"`
@@ -1485,7 +1518,7 @@ func (s *Server) apiSend(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "inbox_id or from is required")
 		return
 	}
-	res, err := s.Service.Send(r.Context(), p, app.SendInput{InboxID: in.InboxID, FromAddress: in.Sender, To: []string(in.To), CC: []string(in.CC), BCC: []string(in.BCC), ReplyTo: []string(in.ReplyTo), Subject: in.Subject, Text: in.Text, HTML: in.HTML, Attachments: in.Attachments}, idemKey(r))
+	res, err := s.Service.Send(r.Context(), p, app.SendInput{InboxID: in.InboxID, FromAddress: in.Sender, FromName: in.FromName, To: []string(in.To), CC: []string(in.CC), BCC: []string(in.BCC), ReplyTo: []string(in.ReplyTo), Subject: in.Subject, Text: in.Text, HTML: in.HTML, Attachments: in.Attachments}, idemKey(r))
 	if err != nil {
 		mapStoreError(w, err)
 		return
@@ -1509,6 +1542,7 @@ func (s *Server) apiMessageSend(w http.ResponseWriter, r *http.Request, forward 
 	}
 	var in struct {
 		Sender      string               `json:"sender"`
+		FromName    string               `json:"from_name,omitempty"`
 		To          stringList           `json:"to,omitempty"`
 		CC          stringList           `json:"cc,omitempty"`
 		BCC         stringList           `json:"bcc,omitempty"`
@@ -1521,7 +1555,7 @@ func (s *Server) apiMessageSend(w http.ResponseWriter, r *http.Request, forward 
 	if !decodeJSONLimit(w, r, &in, s.Service.Config.MaxMessageBytes*2) {
 		return
 	}
-	input := app.SendInput{InboxID: m.InboxID, FromAddress: in.Sender, To: []string(in.To), CC: []string(in.CC), BCC: []string(in.BCC), ReplyTo: []string(in.ReplyTo), Subject: in.Subject, Text: in.Text, HTML: in.HTML, Attachments: in.Attachments}
+	input := app.SendInput{InboxID: m.InboxID, FromAddress: in.Sender, FromName: in.FromName, To: []string(in.To), CC: []string(in.CC), BCC: []string(in.BCC), ReplyTo: []string(in.ReplyTo), Subject: in.Subject, Text: in.Text, HTML: in.HTML, Attachments: in.Attachments}
 	if forward {
 		input.ForwardOfMessageID = m.ID
 	} else {
@@ -1541,6 +1575,11 @@ func (s *Server) apiMessageSend(w http.ResponseWriter, r *http.Request, forward 
 
 // writeSendResult keeps every outbound enqueue response and wait behavior identical.
 func (s *Server) writeSendResult(w http.ResponseWriter, r *http.Request, res app.SendResult) {
+	// A replay of a legacy hold returns its existing draft.
+	if res.Held != nil {
+		writeJSON(w, http.StatusAccepted, map[string]any{"queued": false, "held_for_approval": true, "draft": res.Held})
+		return
+	}
 	if r.URL.Query().Get("wait") == "true" {
 		dm, werr := s.Service.WaitForDelivery(r.Context(), principal(r).AccountID, res.Message.ID, 30*time.Second)
 		if werr != nil {
@@ -1715,7 +1754,7 @@ func (s *Server) apiDraftSend(w http.ResponseWriter, r *http.Request) {
 		mapStoreError(w, store.ErrForbidden)
 		return
 	}
-	if !missing && (in.To != nil || in.CC != nil || in.BCC != nil || in.ReplyTo != nil || in.Subject != nil || in.Text != nil || in.HTML != nil || in.FromAddress != "" || in.Sender != "") {
+	if !missing && (in.To != nil || in.CC != nil || in.BCC != nil || in.ReplyTo != nil || in.Subject != nil || in.Text != nil || in.HTML != nil || in.FromAddress != "" || in.Sender != "" || in.FromName != nil) {
 		if _, err = s.Service.Store.UpdateDraft(r.Context(), p, patchDraft(in, d)); err != nil {
 			mapStoreError(w, err)
 			return
@@ -1749,7 +1788,7 @@ func (s *Server) apiDraftRequestSend(w http.ResponseWriter, r *http.Request) {
 	}
 	// Optional body overrides and attachments are applied before freezing, so an
 	// assistant can edit and submit in one request.
-	if in.To != nil || in.CC != nil || in.BCC != nil || in.ReplyTo != nil || in.Subject != nil || in.Text != nil || in.HTML != nil || in.FromAddress != "" || in.Sender != "" {
+	if in.To != nil || in.CC != nil || in.BCC != nil || in.ReplyTo != nil || in.Subject != nil || in.Text != nil || in.HTML != nil || in.FromAddress != "" || in.Sender != "" || in.FromName != nil {
 		if _, err = s.Service.Store.UpdateDraft(r.Context(), p, patchDraft(in, d)); err != nil {
 			mapStoreError(w, err)
 			return

@@ -33,6 +33,7 @@ Passkeys (sign in with Touch ID, Windows Hello, or a security key) need the same
 | `8081` | Web interface, REST API and agent connections |
 | `8082` | Separate listener for incoming provider webhooks and health checks |
 | `25:2525` | Optional direct SMTP receiving with the included MX receiver |
+| `587` | Authenticated application SMTP submission (separate from receiving) |
 
 ### Public versus restricted installations
 
@@ -131,3 +132,56 @@ When an outbound provider may have accepted an email but Mammoth Mail cannot con
 Check the provider or recipient before choosing **Retry**. Retrying an uncertain send requires acknowledging that a copy may already have arrived. The API uses `POST /v1/outbox/{id}/retry?confirm_duplicate_risk=true` for that explicit action.
 
 For diagnostics, use `docker compose logs -f mammothmail`. Inbox lifecycle events are logged there, along with delivery and connection errors.
+
+## SMTP submission
+
+The submission listener is on by default at `:587`, with TLS optional. This is
+intentional: applications on a trusted LAN or private Docker network can use
+Mammoth Mail without managing certificates or running a separate SMTP relay.
+Applications on the same Docker network can connect using the service name and
+port 587 without publishing the port on the host.
+
+**Authentication is always required, even without TLS.** Each SMTP client has
+its own generated password (stored as a hash), one inbox and an Owner or
+Assistant role. Passwords can be rotated or revoked, and existing recipient
+restrictions and approval workflows still apply. Until you create an SMTP
+client, no application can authenticate.
+
+Without TLS, AUTH PLAIN/LOGIN is accepted only from loopback, private (RFC 1918 /
+ULA) peer addresses or explicitly configured extra CIDRs. Credentials and
+message content are unencrypted on that connection, so use plaintext only on
+networks you trust. This policy is based on the peer address Mammoth Mail sees;
+Docker NAT or a TCP proxy can make an external connection appear private. It is
+not a substitute for restricting network access.
+
+The repository Compose example leaves host port 587 unpublished. To connect
+from the Docker host, uncomment the loopback mapping. For trusted LAN clients,
+bind the mapping to a trusted host LAN address and restrict it with your
+firewall. If host port 587 is already in use, leave the mapping commented out
+or choose another host port before recreating the container. Remove any custom
+host mapping when disabling the listener. For public or untrusted networks,
+enable STARTTLS and require TLS as described below.
+Clients that require encryption also need TLS configured, even on a private
+network. If the default listener port is busy, the application skips it with a
+warning; an explicit address is fatal instead. Set `SMTP_SUBMISSION_ADDR=off`
+to disable the listener.
+
+To enable STARTTLS, add a certificate. Set `SMTP_SUBMISSION_REQUIRE_TLS=true`
+to require encrypted authentication on every connection (recommended for any
+public or untrusted network):
+
+```dotenv
+SMTP_SUBMISSION_HOST=submit.example.com
+SMTP_SUBMISSION_CERT_FILE=/tls/fullchain.pem
+SMTP_SUBMISSION_KEY_FILE=/tls/privkey.pem
+SMTP_SUBMISSION_REQUIRE_TLS=true   # optional: refuse plaintext everywhere
+```
+
+Mount the certificate and key read-only and make them readable by the app
+runtime user. The hostname must match the certificate that SMTP clients
+verify. Restart Mammoth Mail to load a renewed certificate. Use
+`SMTP_SUBMISSION_PLAINTEXT_CIDRS` to allow plaintext from extra ranges.
+
+In Mammoth Mail, use [Clients → Add client → SMTP](CONNECTORS.md#smtp-clients)
+to create the login. Password authentication requires STARTTLS unless the peer
+is on a private network (see above); AUTH PLAIN and LOGIN are supported.

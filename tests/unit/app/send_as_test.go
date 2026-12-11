@@ -107,3 +107,70 @@ func TestDraftFromFrozenInApproval(t *testing.T) {
 		t.Fatalf("approved send from %+v, want frozen Acme Sales <sales@example.com>", res.Message.From)
 	}
 }
+
+// TestCustomFromNameGatedByInboxFlag proves a caller-supplied display name is
+// ignored while the inbox flag is off (the resolved inbox name is used and
+// nothing fails), honoured and validated while it is on, stored on drafts
+// under the same gate, and kept by a frozen draft send even after the flag
+// is turned back off.
+func TestCustomFromNameGatedByInboxFlag(t *testing.T) {
+	t.Parallel()
+	svc, u, _, box := testService(t)
+	ctx := context.Background()
+	p := model.Principal{AccountID: u.AccountID, Admin: true, MailboxRoles: map[string]string{}}
+	send := func(name string) (model.Message, error) {
+		res, err := svc.Send(ctx, p, app.SendInput{InboxID: box.ID, FromName: name, To: []string{"friend@example.net"}, Subject: "Hi", Text: "hello"}, "")
+		return res.Message, err
+	}
+
+	// Flag off (default): the supplied name is ignored, never an error.
+	msg, err := send("Alerts Bot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.From.Name != "Hermes" {
+		t.Fatalf("flag off: from name %q, want resolved inbox name Hermes", msg.From.Name)
+	}
+	draft, err := svc.Store.CreateDraft(ctx, p, model.Draft{InboxID: box.ID, FromName: "Nope", To: []string{"friend@example.net"}, Subject: "Hi", Text: "hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if draft.FromName != "Hermes" {
+		t.Fatalf("flag off: draft name %q, want Hermes", draft.FromName)
+	}
+
+	// Flag on: honoured on sends and stored on drafts; invalid names fail.
+	if err := svc.Store.SetInboxAllowCustomFromName(ctx, u.AccountID, box.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	msg, err = send("Alerts Bot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.From.Name != "Alerts Bot" {
+		t.Fatalf("flag on: from name %q, want Alerts Bot", msg.From.Name)
+	}
+	if _, err := send("Bad\rName"); err == nil {
+		t.Fatal("invalid from_name accepted while flag on")
+	}
+	draft, err = svc.Store.CreateDraft(ctx, p, model.Draft{InboxID: box.ID, FromName: "Draft Bot", To: []string{"friend@example.net"}, Subject: "Hi", Text: "hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if draft.FromName != "Draft Bot" {
+		t.Fatalf("flag on: draft name %q, want Draft Bot", draft.FromName)
+	}
+
+	// Turning the flag off afterwards does not rewrite the frozen draft: its
+	// send keeps the name it was saved (and would be reviewed) with.
+	if err := svc.Store.SetInboxAllowCustomFromName(ctx, u.AccountID, box.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.SendDraft(ctx, p, draft.ID, app.SendInput{InboxID: box.ID, To: []string{"friend@example.net"}, Subject: "Hi", Text: "hello"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Message.From.Name != "Draft Bot" {
+		t.Fatalf("frozen draft send from name %q, want Draft Bot", res.Message.From.Name)
+	}
+}

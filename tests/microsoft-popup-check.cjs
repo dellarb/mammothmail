@@ -102,6 +102,15 @@ function run() {
 
   const popup = { opener: 'unset', location: 'about:blank', close() { this.closed = true; } };
   const window = {
+    // The copy helper is a separate IIFE earlier in app.js (it defines
+    // window.mammothmailCopy unconditionally); this harness extracts only the
+    // wizard module, so stub the global the wizard wires its copy button to.
+    mammothmailCopy: {
+      wire() {},
+      announce() {},
+      text: () => Promise.resolve(),
+      select: () => false
+    },
     screenX: 0,
     screenY: 0,
     outerWidth: 1600,

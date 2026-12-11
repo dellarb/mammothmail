@@ -278,12 +278,13 @@ type partInfo struct {
 }
 
 type walker struct {
-	fn       func(partInfo, io.Reader) error
-	depth    int
-	parts    int
-	maxDepth int
-	maxParts int
-	path     []int
+	fn         func(partInfo, io.Reader) error
+	depth      int
+	parts      int
+	maxDepth   int
+	maxParts   int
+	submission bool
+	path       []int
 }
 
 // walkMIME performs one bounded traversal of a MIME entity. Container parts are
@@ -305,16 +306,25 @@ func (w *walker) walk(h textproto.MIMEHeader, r io.Reader) error {
 	if w.parts > w.maxParts {
 		return fmt.Errorf("too many mime parts")
 	}
+	if w.submission && (h.Get("Content-Id") != "" || h.Get("Content-Location") != "") {
+		return fmt.Errorf("inline MIME content is unsupported")
+	}
 	ct := h.Get("Content-Type")
 	if ct == "" {
 		ct = "text/plain"
 	}
 	media, params, err := mime.ParseMediaType(ct)
 	if err != nil {
+		if w.submission {
+			return err
+		}
 		media = "application/octet-stream"
 		params = map[string]string{}
 	}
 	if strings.HasPrefix(strings.ToLower(media), "multipart/") {
+		if w.submission && media != "multipart/mixed" && media != "multipart/alternative" {
+			return fmt.Errorf("unsupported multipart type")
+		}
 		boundary := params["boundary"]
 		if boundary == "" {
 			return fmt.Errorf("multipart without boundary")
@@ -325,7 +335,11 @@ func (w *walker) walk(h textproto.MIMEHeader, r io.Reader) error {
 		// path can be reused verbatim in a BODY.PEEK[path] fetch.
 		child := 0
 		for {
-			part, err := mr.NextPart()
+			next := mr.NextPart
+			if w.submission {
+				next = mr.NextRawPart
+			}
+			part, err := next()
 			if err == io.EOF {
 				break
 			}
@@ -363,6 +377,9 @@ func (w *walker) walk(h textproto.MIMEHeader, r io.Reader) error {
 		PartPath:  path,
 		IsAttachment: strings.EqualFold(disp, "attachment") || filename != "" ||
 			(!strings.HasPrefix(strings.ToLower(media), "text/") && media != "message/rfc822"),
+	}
+	if w.submission && info.IsAttachment && strings.EqualFold(disp, "inline") {
+		return fmt.Errorf("inline MIME content is unsupported")
 	}
 	return w.fn(info, r)
 }

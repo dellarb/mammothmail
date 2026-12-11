@@ -392,10 +392,12 @@ func (s *Service) controlDecisionError(ctx context.Context, accountID, provider,
 	return fmt.Errorf("approval %s could not be processed: %w", verb, err)
 }
 
-// isTerminalControlError reports whether a decision error means the request can
-// never be decided successfully on a retry, as opposed to a transient fault.
+// isTerminalControlError identifies decision failures that automatic redelivery
+// should not retry.
 func isTerminalControlError(err error) bool {
-	return errors.Is(err, store.ErrConflict) ||
+	var notAllowed *RecipientsNotAllowedError
+	return errors.As(err, &notAllowed) ||
+		errors.Is(err, store.ErrConflict) ||
 		errors.Is(err, store.ErrNotFound) ||
 		errors.Is(err, store.ErrForbidden)
 }

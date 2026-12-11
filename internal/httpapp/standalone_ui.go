@@ -890,6 +890,7 @@ func (s *Server) composeRemoteMessage(w http.ResponseWriter, r *http.Request, p 
 		acc, _ := s.Service.Store.GetAccount(r.Context(), p.AccountID)
 		data := pageData{Principal: p, CSRF: csrf(r), Account: acc, ComposeCancel: "/ui/messages/" + m.ID}
 		data.ComposeFromOptions, data.ComposeFrom = composeFromOptions(box, "")
+		data.ComposeRecipientPolicy = composeRecipientPolicy(box)
 		data.ComposeReplyToDefault = strings.Join(box.ReplyTo, ", ")
 		if m.Direction == model.DirectionUnknown && (kind == "reply" || kind == "reply-all") {
 			data.ComposeNote = "Message direction is unknown. Choose the reply recipients explicitly."

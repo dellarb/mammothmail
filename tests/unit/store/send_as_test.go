@@ -167,6 +167,29 @@ func TestAliasDisplayNameValidation(t *testing.T) {
 	}
 }
 
+// TestNormalizeCustomFromName covers the caller-supplied from_name rules:
+// trimmed, comma-bearing names pass (net/mail quotes them), control
+// characters and over-length names are rejected, empty means no custom name.
+func TestNormalizeCustomFromName(t *testing.T) {
+	t.Parallel()
+	for raw, want := range map[string]string{
+		"":                       "",
+		"  Alerts Bot  ":         "Alerts Bot",
+		"Doe, John":              "Doe, John",
+		strings.Repeat("x", 128): strings.Repeat("x", 128),
+	} {
+		got, err := store.NormalizeCustomFromName(raw)
+		if err != nil || got != want {
+			t.Fatalf("NormalizeCustomFromName(%q) = %q, %v; want %q", raw, got, err, want)
+		}
+	}
+	for _, bad := range []string{"line\nbreak", "car\rriage", "ctrl\x01", "del\x7f", strings.Repeat("x", 129)} {
+		if _, err := store.NormalizeCustomFromName(bad); err == nil {
+			t.Fatalf("from_name %q accepted", bad)
+		}
+	}
+}
+
 // TestRequeuePendingForSendingDomain proves saving an alias domain's config
 // requeues that alias domain's pending sends.
 func TestRequeuePendingForSendingDomain(t *testing.T) {

@@ -164,6 +164,30 @@ func TestReceiveRejectsOversize(t *testing.T) {
 	}
 }
 
+func TestReceiveWebhookBodyCapDerivesFromMaxBytes(t *testing.T) {
+	// The in-memory JSON cap is 4x the configured message cap, so a webhook
+	// body far above it is rejected at read time even with valid credentials
+	// and a resolver that would accept the recipient.
+	var tr postmark.Transport
+	payload := map[string]any{
+		"From":              "Sender <b@test>",
+		"OriginalRecipient": "a@example.com",
+		"MessageID":         "pm-1",
+		"RawEmail":          "From: b@test\r\n\r\nbody",
+		"Pad":               strings.Repeat("x", 64<<10),
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "/", bytes.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", basicAuth("u", "p"))
+	if _, _, err := tr.Receive(context.Background(), r, fakeResolver{user: "u", pass: "p"}, t.TempDir()+"/m.eml", 4096); err == nil || !strings.Contains(err.Error(), "read webhook") {
+		t.Fatalf("err=%v, want read webhook cap rejection", err)
+	}
+}
+
 func TestReceiveRejectsBadContentType(t *testing.T) {
 	var tr postmark.Transport
 	r := httptest.NewRequest("POST", "/", strings.NewReader("x"))

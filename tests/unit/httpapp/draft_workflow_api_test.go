@@ -103,6 +103,66 @@ func TestAPIDraftApprovalWorkflow(t *testing.T) {
 	}
 }
 
+func TestAPIDraftApprovalRejectsRequestingKey(t *testing.T) {
+	t.Parallel()
+	svc, h, u, _, box := httpFixture(t)
+	ctx := context.Background()
+	on := true
+	if err := svc.Store.SetInboxRecipientPolicy(ctx, u.AccountID, box.ID, &[]string{"friend@example.net"}, &on, nil); err != nil {
+		t.Fatal(err)
+	}
+	requester, key, err := svc.Store.CreateAPIKey(ctx, u.AccountID, "requester", false, map[string]string{box.ID: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rr := apiDo(h, "POST", "/v1/drafts", key, `{"inbox_id":"`+box.ID+`","to":["friend@example.net"],"subject":"Proposal","text":"body","action":"request-send"}`)
+	var draft model.Draft
+	if err := json.Unmarshal(rr.Body.Bytes(), &draft); rr.Code != 201 || err != nil || draft.Status != model.DraftStatusPendingApproval {
+		t.Fatalf("request send: %d %s, %v", rr.Code, rr.Body.String(), err)
+	}
+
+	base := "/v1/drafts/" + draft.ID
+	for _, action := range []string{"/approve", "/send"} {
+		rr = apiDo(h, "POST", base+action, key, "{}")
+		var body struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &body); rr.Code != http.StatusForbidden || err != nil || body.Code != "approval_needs_person" {
+			t.Fatalf("same-key %s: %d %s, %v", action, rr.Code, rr.Body.String(), err)
+		}
+	}
+
+	session := keyLogin(t, h, key)
+	if session == nil {
+		t.Fatal("key login failed")
+	}
+	csrf := csrfFromInbox(t, h, session, box.ID)
+	rr = uiPost(t, h, session, "/ui/inboxes/"+box.ID+"/drafts/"+draft.ID+"/approve", "_csrf="+csrf)
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "cannot approve it") {
+		t.Fatalf("same-key browser approval: %d %s", rr.Code, rr.Body.String())
+	}
+
+	p := model.Principal{AccountID: u.AccountID, Admin: true}
+	request, err := svc.Store.GetSendRequestByDraft(ctx, p, draft.ID)
+	if err != nil || request.Status != model.SendRequestPending || request.RequestedByAPIKeyID != requester.ID || request.DecisionActorID != "" || request.MessageID != "" {
+		t.Fatalf("refused decision changed request: %+v, %v", request, err)
+	}
+	outbox, err := svc.Store.ListOutbox(ctx, p, box.ID, 10)
+	if err != nil || len(outbox) != 0 {
+		t.Fatalf("refused decision queued mail: %+v, %v", outbox, err)
+	}
+
+	approver, otherKey, err := svc.Store.CreateAPIKey(ctx, u.AccountID, "approver", false, map[string]string{box.ID: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSendResponse(t, apiDo(h, "POST", base+"/approve", otherKey, "{}"), true)
+	request, err = svc.Store.GetSendRequestByDraft(ctx, p, draft.ID)
+	if err != nil || request.Status != model.SendRequestApproved || request.DecisionActorID != approver.ID {
+		t.Fatalf("different owner decision: %+v, %v", request, err)
+	}
+}
+
 func TestAPIDraftAttachmentsAndFreeze(t *testing.T) {
 	t.Parallel()
 	svc, h, u, _, box := httpFixture(t)
