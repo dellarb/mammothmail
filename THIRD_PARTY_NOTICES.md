@@ -117,7 +117,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## golang.org/x/net v0.63.0
+## golang.org/x/net v0.64.0
 
 HTML tokenizer used by bluemonday, and the embedded Public Suffix List used by
 the MX edge (`internal/mxagent`) for DMARC organizational-domain alignment.
@@ -149,7 +149,7 @@ CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
-## golang.org/x/crypto v0.60.0
+## golang.org/x/crypto v0.61.0
 
 PBKDF2 key derivation (`golang.org/x/crypto/pbkdf2`) used by
 `internal/cryptox` to stretch a passphrase `APP_ENCRYPTION_KEY`. Licence:
@@ -291,7 +291,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-## github.com/emersion/go-imap/v2 v2.0.0-beta.9
+## github.com/emersion/go-imap/v2 v2.0.0-beta.10
 
 IMAP4rev2 client used by the optional remote IMAP adapter for standalone
 mailboxes (`internal/transport/imap`). Licence: MIT.
@@ -584,7 +584,7 @@ Copyright (c) 2009,2014 Google Inc. All rights reserved.
 Licensed under the BSD-3-Clause licence; the full text is reproduced under
 github.com/go-webauthn/webauthn above.
 
-## golang.org/x/sys v0.50.0
+## golang.org/x/sys v0.51.0
 
 System-call and CPU feature support used indirectly by `golang.org/x/crypto/argon2`.
 Licence: BSD-3-Clause. Source: https://github.com/golang/sys/tree/v0.49.0

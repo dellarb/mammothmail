@@ -331,9 +331,10 @@ function harness(mode) {
     return true;
   };
   const pends = (delay, predicate = () => true) => world.timers.some(t => t.delay === delay && predicate(t));
+  const refresh = async () => { await fireTimer(t => t.delay === 1000 && t.interval); await settle(); };
   return { world, dlg, form, group, provider, service, email, enforcement, footer, save, close,
            rotate, workerRegenerate, removeReceiving, danger, wizard, back, mxList, seedStatus,
-            flush, settle, submit, collect, fireTimer, gets, pends, document, window };
+            flush, settle, submit, refresh, collect, fireTimer, gets, pends, document, window };
 }
 
 // --- status view ---------------------------------------------------------
@@ -524,24 +525,33 @@ async function wizard(mode) {
     assert.equal(h.gets(), before + 1, 'the countdown reaching zero refreshes the check');
   }
 
-  // The receivers step gates Next on one ready receiver, and is not gated on all
-  // of them.
+  // The receivers step never disables Next, and it is not a save: the config was
+  // stored on the first step, so walking past an unready receiver changes nothing.
   await h.submit();
-  assert.equal(h.save.disabled, true, 'without a ready receiver Next stays disabled');
+  assert.equal(h.save.disabled, false, 'Next stays clickable without a ready receiver');
+  const storedBefore = JSON.stringify(h.world.saved);
+  await h.submit();
+  assert.equal(h.wizard.panels[3].hidden, false, 'Next leaves the receivers step even when nothing is ready');
+  assert.equal(h.save.textContent, 'Finish');
+  assert.equal(h.save.disabled, false, 'the enforcement step is reachable and Finish is clickable');
+  assert.equal(JSON.stringify(h.world.saved), storedBefore, 'walking past the receivers step stores nothing');
+  assert.equal(h.wizard.nodes['.antler-error'].textContent, '', 'leaving the step raises no readiness error');
+  h.back.emit('click');
+  assert.equal(h.wizard.panels[2].hidden, false, 'Back returns to the receivers step');
   h.back.emit('click');
   assert.equal(h.wizard.panels[1].hidden, false, 'Back returns to DNS instructions');
   h.world.dns = [{ kind: 'mx', state: 'not_found' }, { kind: 'txt', state: 'not_found' }];
   h.world.statuses = [{ state: 'ready', smtp_hostname: 'mx.example.com' }, { state: 'connecting', smtp_hostname: 'mx2.example.com' }];
   await h.submit();
   assert.equal(h.wizard.panels[2].hidden, false, 'the receivers step is shown');
-  assert.equal(h.save.disabled, false, 'one ready receiver unlocks Next');
+  assert.equal(h.save.disabled, false, 'Next stays clickable with one ready receiver');
   assert.doesNotMatch(h.collect(h.wizard.nodes['.antler-receivers']), /No MX records|Domain not authorized/, 'wizard receivers do not contradict readiness');
   assert.match(h.collect(h.wizard.nodes['.antler-records']), /Matching/, 'DNS instructions reflect the receiver proof');
   if (HAVE.wizardCountdown) {
     assert.match(h.collect(h.wizard.nodes['.antler-checks']), /checking again in \d+s/, 'the receivers step also counts down');
   }
 
-  // Finish is never gated on readiness.
+  // Finish is never gated on readiness, including after a receiver drops again.
   await h.submit();
   assert.equal(h.wizard.panels[3].hidden, false, 'the enforcement step is shown');
   assert.equal(h.save.textContent, 'Finish');
@@ -557,7 +567,7 @@ async function wizard(mode) {
   await h.submit();
 
   // Finishing saves and closes; reopening presents the saved status view.
-   assert.equal(h.dlg.open, false, 'Finish closes the dialog after saving');
+  assert.equal(h.dlg.open, false, 'Finish closes the dialog after saving');
   assert.match(h.collect(h.wizard.nodes['.antler-records']), /Connector Status/, 'the status table is shown after Finish');
   // The footer's close control is relabelled as the wizard becomes the saved
   // status view. It was only set once at init, so a freshly-finished setup left
@@ -578,6 +588,47 @@ async function wizard(mode) {
   const closed = h.gets();
   await h.fireTimer(t => t.delay === 10000);
   assert.equal(h.gets(), closed, 'no refresh runs while the dialog is closed');
+}
+
+// unreadyFinish is the flow the wizard used to trap: a domain whose receivers
+// never authorize must still be completable end to end, because the receiver
+// authorizes on its own connection later and readiness is a status to report,
+// not a save precondition.
+async function unreadyFinish(mode) {
+  const h = harness(mode);
+  await h.settle();
+  h.world.statuses = [{ state: 'rejected', reason: 'key_unavailable', smtp_hostname: 'mx.example.com' }];
+  if (mode === 'custom') {
+    const step0 = h.wizard.panels[0];
+    const advanced = step0.children
+      .filter(el => el && el.tagName === 'LABEL')
+      .map(label => (label.children || []).find(el => el && el.type === 'checkbox'))
+      .find(Boolean);
+    advanced.checked = true;
+    advanced.emit('change');
+    await h.submit(); // the advanced path reaches the URL step
+    h.wizard.querySelector('.antler-custom-urls').value = 'https://custom.example.com';
+    await h.submit(); // URL step -> DNS records
+  } else {
+    await h.submit(); // contact email -> DNS records (the config is stored here)
+  }
+  assert.ok(h.world.saved && h.world.saved.config, 'the first save stored the receiving config');
+  await h.submit(); // DNS -> receivers
+  assert.equal(h.wizard.panels[2].hidden, false, 'the receivers step is shown');
+  assert.equal(h.save.disabled, false, 'Next stays clickable with no ready receiver');
+  await h.submit(); // receivers -> enforcement, still nothing ready
+  assert.equal(h.wizard.panels[3].hidden, false, 'the enforcement step is reachable');
+  assert.equal(h.wizard.nodes['.antler-error'].textContent, '', 'no readiness error on the way through');
+  h.enforcement.value = 'hard';
+  await h.submit(); // Finish
+  assert.equal(h.dlg.open, false, 'Finish closes with no ready receiver');
+  assert.equal(h.wizard.nodes['.antler-error'].textContent, '', 'Finish raises no readiness error');
+  assert.equal((h.world.saved || {}).config.enforcement, 'hard', 'Finish stores the chosen policy');
+  h.dlg.open = true;
+  h.dlg.emit('open');
+  await h.settle();
+  assert.match(h.collect(h.wizard.nodes['.antler-records']), /Connector Status/, 'the saved status view opens instead of restarting setup');
+  assert.match(h.collect(h.wizard.nodes['.antler-receivers']), /Key unavailable/, 'the unready receiver verdict is reported in the status view');
 }
 
 // --- key rotation ---------------------------------------------------------
@@ -740,12 +791,14 @@ const SUITES = {
   rotation,
   liveUpdates,
   receiverTruth,
-  queuedRefresh
+  queuedRefresh,
+  unreadyFinishHosted: () => unreadyFinish('hosted'),
+  unreadyFinishCustom: () => unreadyFinish('custom')
 };
 (async () => {
   // The suites that pass against the shipped behaviour. statusSettings is the S5
   // feature suite; run it by name to see what it is waiting on.
-   const defaultSuites = ['statusView', 'wizardHosted', 'wizardSubdomain', 'wizardCustom', 'introCopy', 'rotation', 'liveUpdates', 'receiverTruth', 'queuedRefresh'];
+   const defaultSuites = ['statusView', 'wizardHosted', 'wizardSubdomain', 'wizardCustom', 'introCopy', 'rotation', 'liveUpdates', 'receiverTruth', 'queuedRefresh', 'unreadyFinishHosted', 'unreadyFinishCustom'];
   const names = process.argv.slice(2).length ? process.argv.slice(2) : defaultSuites;
   for (const name of names) {
     const fn = SUITES[name];

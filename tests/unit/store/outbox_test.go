@@ -166,8 +166,11 @@ func TestOutboxMarkFailedAndRetry(t *testing.T) {
 	if err = s.RequeueFailed(ctx, ro, m.ID); !errors.Is(err, store.ErrForbidden) {
 		t.Fatalf("read retry err=%v", err)
 	}
-	// Owner retry resets to pending.
+	// Simulate a terminal failure moved to Trash by an earlier version.
 	p := model.Principal{AccountID: u.AccountID, Admin: true, MailboxRoles: map[string]string{box.ID: "owner"}}
+	if _, _, err = s.TrashMessage(ctx, p, m.ID); err != nil {
+		t.Fatal(err)
+	}
 	if err = s.RequeueFailed(ctx, p, m.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -175,8 +178,15 @@ func TestOutboxMarkFailedAndRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cur.Status != "pending" || cur.Attempts != 0 {
+	if cur.Status != "pending" || cur.Attempts != 0 || cur.DeletedAt != nil {
 		t.Fatalf("after retry %+v", cur)
+	}
+	id, _, err = s.ClaimNextPending(ctx, time.Now().UTC(), "w2", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != m.ID {
+		t.Fatalf("claimed %q after retry, want %q", id, m.ID)
 	}
 }
 

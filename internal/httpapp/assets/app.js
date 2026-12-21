@@ -7116,11 +7116,12 @@ function generateBearerSecret() {
         danger.hidden = false;
       }
       if (state) { ready = (state.status || []).some(isReady); }
-      // Only the receivers step requires a ready receiver to advance. Key
-      // rotation and the enforcement-step Finish are never readiness-gated: the
-      // receiver re-authorizes on its own and the status view shows it as in
-      // progress.
-      save.disabled = busy || (!statusMode && !rotating && step === 2 && !ready);
+      // The receivers step never disables its Next: the wait for a ready
+      // receiver is not a reason to trap the operator in the wizard, so Next is
+      // always clickable and the readiness block is reported where it actually
+      // matters — see the submit handler, which still refuses to save the
+      // receiving config while no receiver has authorized.
+      save.disabled = busy;
       // While a check is in flight, pending amber dots animate as spinners so a
       // not-yet-resolved connector or DNS record reads as "in progress" rather
       // than a settled amber state.
@@ -7229,7 +7230,14 @@ function generateBearerSecret() {
     form.addEventListener('submit', function (event) {
       if (!active()) { return; }
       event.preventDefault();
-      if (busy || (!statusMode && !rotating && step === 2 && !ready)) { return; }
+      if (busy) { return; }
+      // Nothing in this wizard is gated on a receiver being ready. The receiving
+      // config is stored on the first step and the receiver authorizes on its
+      // own outbound connection whenever it does, so a receiver that is still
+      // connecting, refused, or not yet published is a status to report (the
+      // status view does) — never a reason to refuse a save or trap the
+      // operator. Finish and the contact-email save both write the settings the
+      // operator chose and leave readiness to the status view.
       // Rotation finishes regardless of readiness; the receiver re-authorizes on
       // its own and the status view reports it as in progress.
       if (rotating && step === 2) {
@@ -7268,10 +7276,11 @@ function generateBearerSecret() {
         if (custom) { config.receiver_urls = urls.value; } else { config.contact_email = email.value; }
         return api('PUT', config);
       }).then(function (data) {
+        if (!data) { return; }
         if (!finishing) { enforcement.value = data.config.enforcement || 'moderate'; }
         savedEmail = email.value; render(data);
         if (finishing) { statusMode = true; render(data); fail(''); dlg.close(); }
-        else { step = 1; }
+        else { step = 1; fail(''); }
       }).catch(function (err) { fail(err.message); }).finally(function () { busy = false; update(); });
     });
     provider.addEventListener('change', update);

@@ -374,8 +374,8 @@ func (s *Store) MarkFailed(ctx context.Context, accountID, id, errText string, n
 	defer tx.Rollback()
 	var attempts int
 	var domainNull sql.NullString
-	var inboxID, fromAddress, subject, toJSON, owner, status, marker string
-	if err = tx.QueryRowContext(ctx, `SELECT m.attempts,COALESCE(m.sending_domain_id,i.domain_id),m.inbox_id,m.from_address,m.subject,m.to_json,m.claim_owner,m.status,m.send_attempt_state FROM messages m JOIN inboxes i ON i.id=m.inbox_id WHERE m.id=? AND m.account_id=?`, id, accountID).Scan(&attempts, &domainNull, &inboxID, &fromAddress, &subject, &toJSON, &owner, &status, &marker); err != nil {
+	var inboxID, owner, status, marker string
+	if err = tx.QueryRowContext(ctx, `SELECT m.attempts,COALESCE(m.sending_domain_id,i.domain_id),m.inbox_id,m.claim_owner,m.status,m.send_attempt_state FROM messages m JOIN inboxes i ON i.id=m.inbox_id WHERE m.id=? AND m.account_id=?`, id, accountID).Scan(&attempts, &domainNull, &inboxID, &owner, &status, &marker); err != nil {
 		if err == sql.ErrNoRows {
 			return model.Message{}, nil, ErrNotFound
 		}
@@ -383,9 +383,9 @@ func (s *Store) MarkFailed(ctx context.Context, accountID, id, errText string, n
 	}
 	// A failure may be recorded for a pending message (a retry or a terminal
 	// failure), or re-recorded for an already-failed one (an inert duplicate
-	// outcome, which must not write a second notice). A sent or cancelled
-	// message must not be dragged back into the failure path; the cancelled
-	// (trashed) case is reported by the existence check below as ErrNotFound.
+	// outcome). A sent or cancelled message must not be dragged back into the
+	// failure path; the cancelled (trashed) case is reported by the existence
+	// check below as ErrNotFound.
 	if status != "pending" && status != "failed" {
 		return model.Message{}, nil, ErrConflict
 	}
@@ -433,26 +433,11 @@ func (s *Store) MarkFailed(ctx context.Context, accountID, id, errText string, n
 		} else if dev != nil {
 			events = append(events, *dev)
 		}
-		// A terminal failure is surfaced as a local delivery-failure notice in
-		// the inbox: a real inbound message the user (and any agent reading the
-		// mailbox) will see, rather than only a row in the outbox queue. The
-		// failed original is trashed as part of the same write.
-		_, noticeEvents, nerr := s.writeDeliveryFailureTx(ctx, tx, deliveryFailure{
-			AccountID:   accountID,
-			InboxID:     inboxID,
-			MessageID:   id,
-			Provider:    provider,
-			FromAddress: fromAddress,
-			To:          decodeStrings(toJSON),
-			Subject:     subject,
-			LastError:   errText,
-			Attempts:    attempts,
-			domainID:    domainID,
-		})
-		if nerr != nil {
-			return model.Message{}, nil, nerr
-		}
-		events = append(events, noticeEvents...)
+		// A terminal failure stays in the outbox carrying the failed status,
+		// last_error and attempt count; the outbox renders it with an error
+		// marker. The message is not trashed and no bounce is synthesised, so
+		// the failed original remains visible and retryable where it was
+		// queued.
 	}
 	m, err := s.getMessageTx(ctx, tx, accountID, id)
 	if err != nil {
@@ -699,7 +684,7 @@ func (s *Store) ResolveQuarantinedSend(ctx context.Context, p model.Principal, i
 }
 
 // MarkMessageUncertain records an unresolved provider handoff as a failed
-// Outbox item without generating a misleading delivery-failure notice.
+// Outbox item, keeping the failure visible and retryable where it was queued.
 // The pre-send marker remains durable until an explicitly confirmed retry.
 func (s *Store) MarkMessageUncertain(ctx context.Context, accountID, id, reason, claim string) error {
 	if strings.TrimSpace(reason) == "" {
@@ -788,10 +773,9 @@ func (s *Store) RequeuePendingForDomain(ctx context.Context, accountID, domainID
 	return n, nil
 }
 
-// RequeueFailed resets a failed message to pending for a manual retry. A
-// terminal failure is trashed as part of writing its delivery-failure notice, so
-// the retry also restores the message to the mailbox (clearing deleted_at) and
-// lets it rejoin the outbox queue. See RequeueFailedWithWarning for the
+// RequeueFailed resets a failed message to pending for a manual retry, so it
+// rejoins the outbox queue. Clear deleted_at because earlier versions moved
+// terminal failures to Trash. See RequeueFailedWithWarning for the
 // operator-facing form that surfaces the duplicate risk of retrying a message
 // whose send was never resolved.
 func (s *Store) RequeueFailed(ctx context.Context, p model.Principal, id string) error {

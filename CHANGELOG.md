@@ -98,6 +98,16 @@ All notable changes to Mammoth Mail are documented here. This project follows
 
 ### Fixed
 
+- **The Tusk MX setup wizard no longer waits on a receiver before it saves.**
+  The receivers step used to disable **Next** until a receiver went ready,
+  leaving **Cancel** as the only way out of a dialog whose receiving config had
+  already been saved; and a later attempt to hold back **Finish** produced the
+  same dead end one step further on. No control in the wizard is gated on
+  readiness now: **Next** advances, **Finish** stores the chosen enforcement and
+  closes, and the saved status view reports the receiver's own verdict (`Key
+  unavailable`, `Domain not authorized` with the TXT record to publish). See
+  D174. (`internal/httpapp/assets/app.js`.)
+
 - **Startup configuration fails fast on explicitly invalid values.** Boolean
   and integer environment variables (core, MX edge and the standalone
   receiver) that are set but unparseable now stop startup with an error naming
@@ -519,6 +529,25 @@ All notable changes to Mammoth Mail are documented here. This project follows
 
 ### Changed
 
+- **Dependency bumps from upstream Dependabot.** The Go modules move to
+  `go-imap/v2` beta.10, `x/crypto` v0.61.0, `x/net` v0.64.0 and `x/sys`
+  v0.51.0; the OpenClaw plugin's `@types/node` moves to ^26.6.12.
+  `THIRD_PARTY_NOTICES.md` names the new versions.
+- **The outbox's Trash action is labelled and described honestly.** Every
+  outbox row now offers **Trash** as a labelled button beside **Retry** instead
+  of an unlabelled icon, and its confirmation reads "Move this message to
+  Trash? You can restore it later." The previous text ("Remove this message
+  from the outbox?") described the opposite of what the action does: it moves
+  the message to Trash, where it is restorable, rather than destroying it.
+- **A failed send now stays in the outbox with its error marker.** A terminal
+  outbound failure used to write a local `MAILER-DAEMON` bounce into the inbox
+  and trash the original, so the message was reachable only as a soft-deleted
+  row. It now stays queued in the outbox carrying `status: failed`, its
+  `last_error` and its attempt count, shown with the **Failed** (or **Delivery
+  uncertain**) marker and the existing **Retry** button. No bounce mail is
+  generated any more, so automations that watched for an `Undeliverable:`
+  message should read the message's `status`/`last_error` instead. See **D173**,
+  which supersedes **D129**.
 - **The send allow list always blocks unlisted recipients.** Legacy
   `recipient_violation: approve` settings and API writes now mean `block`.
   Off-list sends return 403 `recipient_not_allowed` instead of 202

@@ -220,8 +220,16 @@ func TestGmailRejectsBCCAtEnqueueApprovalAndDelivery(t *testing.T) {
 	if err != nil || failed.Status != "failed" || !strings.Contains(failed.LastError, "Bcc") {
 		t.Fatalf("failed message: status=%q last_error=%q err=%v", failed.Status, failed.LastError, err)
 	}
+	// A terminally failed message stays queued in the outbox carrying its error,
+	// so it is visible and retryable where it was sent from.
 	outbox, err := svc.Store.ListOutbox(ctx, owner, box.ID, 10)
-	if err != nil || len(outbox) != 0 {
-		t.Fatalf("outbox contains unexpected messages: %d, %v", len(outbox), err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outbox) != 1 || outbox[0].ID != queued.Message.ID {
+		t.Fatalf("outbox = %+v, want the failed message", outbox)
+	}
+	if outbox[0].Status != "failed" || !strings.Contains(outbox[0].LastError, "Bcc") {
+		t.Fatalf("outbox row: status=%q last_error=%q", outbox[0].Status, outbox[0].LastError)
 	}
 }

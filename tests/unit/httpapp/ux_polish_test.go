@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dellarb/mammothmail/internal/app"
 	"github.com/dellarb/mammothmail/internal/model"
@@ -214,5 +215,63 @@ func TestUIOutboxPager(t *testing.T) {
 	rr = uiGet(t, h, cookie, "/ui/inboxes/"+box.ID+"/outbox?before="+rest)
 	if rr.Code != 200 {
 		t.Fatalf("outbox page 2 %d", rr.Code)
+	}
+}
+
+// TestUIOutboxFailedRowOffersTrash proves a failed outbox row offers both the
+// Retry and Trash actions as labelled buttons, and that Trash is described
+// accurately: the control moves the message to Trash (restorable) rather than
+// destroying it. The wording matters because a failed message now stays in the
+// outbox until an operator acts on it, so the Trash button is the only way to
+// clear it.
+func TestUIOutboxFailedRowOffersTrash(t *testing.T) {
+	t.Parallel()
+	svc, h, u, _, box := httpFixture(t)
+	ctx := context.Background()
+	cookie, csrf := uiSession(t, svc, u.ID)
+	admin := model.Principal{AccountID: u.AccountID, Admin: true, MailboxRoles: map[string]string{}}
+
+	// The fixture's domain has no sending provider, so the send stays queued;
+	// fail it terminally so the row renders the failure branch.
+	msg, err := svc.Send(ctx, admin, app.SendInput{InboxID: box.ID, To: []string{"friend@example.net"}, Subject: "doomed", Text: "body"}, "")
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+	if _, _, err = svc.Store.MarkFailed(ctx, u.AccountID, msg.Message.ID, "brevo returned HTTP 400", time.Time{}, 1, "brevo", ""); err != nil {
+		t.Fatalf("mark failed: %v", err)
+	}
+
+	body := uiGet(t, h, cookie, "/ui/inboxes/"+box.ID+"/outbox").Body.String()
+	if !strings.Contains(body, ">Failed</span>") {
+		t.Fatalf("failed row missing its error marker: %s", body)
+	}
+	for _, want := range []string{">Retry</button>", ">Trash</button>", `title="Move to trash"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("failed row missing %q", want)
+		}
+	}
+	// The confirm tells the truth about where the message goes.
+	if strings.Contains(body, "Remove this message from the outbox") {
+		t.Fatal("trash action still claims to remove the message")
+	}
+	if !strings.Contains(body, "Move this message to Trash? You can restore it later.") {
+		t.Fatal("trash action does not name Trash as the destination")
+	}
+
+	// The action really trashes it: the message leaves the outbox and is
+	// recoverable in Trash rather than destroyed.
+	rr := domainPost(t, h, cookie, "/ui/inboxes/"+box.ID+"/outbox/"+msg.Message.ID+"/delete", url.Values{"_csrf": {csrf}})
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("trash post = %d: %s", rr.Code, rr.Body.String())
+	}
+	after, err := svc.Store.GetMessage(ctx, admin, msg.Message.ID)
+	if err != nil {
+		t.Fatalf("message gone after trash: %v", err)
+	}
+	if after.DeletedAt == nil {
+		t.Fatal("trashed outbox message is not in Trash")
+	}
+	if out, err := svc.Store.ListOutbox(ctx, admin, box.ID, 10); err != nil || len(out) != 0 {
+		t.Fatalf("outbox after trash = %+v, %v", out, err)
 	}
 }
