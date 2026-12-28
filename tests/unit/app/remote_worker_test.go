@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"strings"
 	"sync"
@@ -1137,6 +1139,53 @@ func TestDetectInboxBacksOffAfterRepeatedFailures(t *testing.T) {
 	}
 }
 
+// remoteRetryJitterFraction mirrors the worker's stable per-inbox jitter
+// (remoteRetryJitter): FNV-64a over AccountID+":"+InboxID, taken modulo the
+// 20% spread of the delay. It lets a test choose inbox identities whose jitter
+// is known up front instead of hoping two random IDs land far apart.
+func remoteRetryJitterFraction(accountID, inboxID string, delay time.Duration) time.Duration {
+	spread := delay / 5
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(accountID + ":" + inboxID))
+	return time.Duration(h.Sum64() % uint64(spread))
+}
+
+// pinInboxID rewrites a freshly created inbox's identity to id. Only the inbox's
+// credential row and its seeded system folders reference it yet, and every write
+// in this test is keyed by the inbox it is handed, so the record stays a real,
+// store-backed inbox whose identity is the one the test chose.
+func pinInboxID(t *testing.T, svc *app.Service, accountID, oldID, id string) {
+	t.Helper()
+	ctx := context.Background()
+	db, err := sql.Open("sqlite3", svc.Store.Path()+"?_foreign_keys=on")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	// The child rows are repointed before their parent, so the per-statement
+	// checks are deferred to commit.
+	if _, err := tx.ExecContext(ctx, "PRAGMA defer_foreign_keys=ON"); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		"UPDATE inbox_folders SET inbox_id=? WHERE inbox_id=? AND account_id=?",
+		"UPDATE inbox_remote_credentials SET inbox_id=? WHERE inbox_id=? AND account_id=?",
+		"UPDATE inboxes SET id=? WHERE id=? AND account_id=?",
+	} {
+		if _, err := tx.ExecContext(ctx, stmt, id, oldID, accountID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestDetectInboxBackoffJittersAtCap proves the ten-minute ceiling is a clamp
 // the jitter runs through, not an early exit: a mailbox failing long enough to
 // reach the cap still retries at its own stable instant, so a fleet that broke
@@ -1152,6 +1201,37 @@ func TestDetectInboxBackoffJittersAtCap(t *testing.T) {
 		Address:     "peer@remote.example",
 		Remote:      &model.RemoteConnection{Host: "imap.remote.example", Username: "peer@remote.example", Security: model.RemoteSecurityPlain, Port: 143},
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Jitter is a per-identity hash, so two random IDs can land within a second
+	// of each other about 1.7% of the time. Pin both inbox identities to ones
+	// whose stable jitter (same FNV-64a fraction production subtracts) sits at
+	// opposite ends of the 20% spread: the stagger below is then many seconds
+	// and the assertion cannot flake.
+	const capDelay = 10 * time.Minute
+	chosen := []string{box.ID, second.ID}
+	for i := range chosen {
+		for n := 0; ; n++ {
+			candidate := fmt.Sprintf("in_pinned_%d_%d", i, n)
+			fraction := remoteRetryJitterFraction(u.AccountID, candidate, capDelay)
+			if i == 0 && fraction > capDelay/5/10 {
+				continue
+			}
+			if i == 1 && fraction < capDelay/5*9/10 {
+				continue
+			}
+			chosen[i] = candidate
+			break
+		}
+	}
+	pinInboxID(t, svc, u.AccountID, box.ID, chosen[0])
+	pinInboxID(t, svc, u.AccountID, second.ID, chosen[1])
+	box, err = svc.Store.GetInboxInternal(ctx, u.AccountID, chosen[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err = svc.Store.GetInboxInternal(ctx, u.AccountID, chosen[1])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1192,7 +1272,6 @@ func TestDetectInboxBackoffJittersAtCap(t *testing.T) {
 	}
 	// The capped wait is the cap minus up to 20% of per-inbox jitter. A bare,
 	// unjittered cap is outside this window.
-	const capDelay = 10 * time.Minute
 	floor := capDelay - capDelay/5
 	for _, got := range []time.Duration{firstRemaining, peerRemaining} {
 		if got > capDelay || got <= floor {
